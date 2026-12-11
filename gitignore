@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Simulation outputs (written to the working directory on every run).
+# Copy the results you want to publish into results/ and commit those.
+/simulation_data_*.txt
+/checkpoint_*.npz
+/PDGRL_*.npz
+/PDGRL_*.xlsx
+/NEW_*.npz
+/NEW_*.xlsx
+
+# Slurm logs
+slurm-*.out
+slurm-*.err
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
