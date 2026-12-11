@@ -1,0 +1,128 @@
+# Reinforcement Learning for Queue Scheduling with a Reduced State Space
+
+Undergraduate research under the Fulton Undergraduate Research Initiative (FURI) at Arizona State University, mentored by Dr. Ahmed Ewaisha.
+
+This project studies a reinforcement learning (RL) scheduler for a single server shared by several queues. The scheduler learns which queue to serve **without knowing how many packets are in each queue**. That shrinks the Q-table from (U+1)<sup>N</sup> states to 2<sup>N</sup>. The code simulates both the proposed algorithm and the PDGRL benchmark from the literature [1], then compares their average backlog across a sweep of system utilizations.
+
+## The problem
+
+- **N queues** share one server. In each time slot, packets arrive at queue *i* according to a Poisson process with rate λ<sub>i</sub>.
+- The server picks **one queue to serve** per slot. Service succeeds with probability p<sub>i</sub> (an erasure channel), removing one packet.
+- **Cost:** the total number of packets left in the system after each slot. By Little's Law, minimizing average backlog also minimizes average delay.
+- **Utilization ρ** sets how heavily the system is loaded. ρ close to 1 is the heavy-traffic regime.
+
+For this setup the optimal policy is known (the cμ rule [2]), so it gives a ground truth for checking whether a learned policy is optimal.
+
+## Algorithms
+
+| | State the agent sees | Q-table size | 2 queues, U = 1000 | 4 queues, U = 1000 |
+|---|---|---|---|---|
+| **PDGRL** [1] | Length of each queue, truncated at buffer size U (falls back to Longest Connected Queue outside it) | (U+1)<sup>N</sup> | 1,002,001 states | ≈ 1.0 × 10<sup>12</sup> states |
+| **Proposed** | Whether each queue is empty or non-empty | 2<sup>N</sup> | 4 states | 16 states |
+
+### Implementation note
+
+The PDGRL algorithm in [1] is *model-based*. It counts observed transitions to estimate P̂(s′ | s, a), solves the estimated MDP with value iteration, and decides once per episode (with probability ε<sub>k</sub>) whether to explore.
+
+This code keeps PDGRL's structure: the truncated state space with buffer size U, the Longest Connected Queue fallback outside it, and exploration that decays as 1/√k. But it learns the Q-table *model-free*, with **first-visit Monte Carlo control**. After each episode it averages the observed discounted returns (γ = 0.95) into Q(s, a), then updates an ε-greedy policy for each state, with ε<sub>k</sub> = ε<sub>0</sub> / (√k + 1). The proposed algorithm and the PDGRL baseline use the **same** learning loop and differ only in the state space, so the comparison isolates the effect of the state representation.
+
+Why the proposed state works here: the cμ rule serves the non-empty queue with the highest service rate. That decision depends only on *which* queues are non-empty, so the optimal policy is representable with 2<sup>N</sup> states. With random connectivity (future work), the optimal action may depend on queue lengths, and that is exactly what the next experiments will test.
+
+## Simulation defaults
+
+These are the values set at the top of `queueing_rl.py`:
+
+| Parameter | Value |
+|---|---|
+| Number of queues `N_queue` | 2 |
+| Service success probabilities | p = [0.9, 0.1] |
+| Load split across queues `RHO_EACH` | [0.8, 0.2] |
+| Utilization sweep `RHO_VALS` | 100 values from 0.10 to 0.95 |
+| Training episodes `num_episodes` | 20,000 |
+| Time slots per training episode `K_time_slots` | 1,000 |
+| Time slots in the final (averaging) episode `KMAX` | 1,000,000 |
+| Buffer size `BUFFER_SIZE_U` (PDGRL only) | 100 by default; the poster's results use U = 1 and U = 1000 |
+| Discount factor `gamma` | 0.95 |
+
+Each ρ value is independent, so the sweep runs in parallel with `concurrent.futures.ProcessPoolExecutor`, one ρ per CPU core.
+
+## Results
+
+<!-- TODO: add the final comparison figure from the current poster, e.g. results/two_queue_comparison.png, and uncomment:
+![Average backlog vs. utilization for the proposed algorithm, PDGRL, the cμ rule, and LCQ](results/two_queue_comparison.png)
+-->
+
+With 20,000 episodes × 1,000 time slots in the 2-queue system, the proposed algorithm's average backlog matched the optimal cμ rule across the utilization sweep, including heavy traffic (ρ > 0.9). It also stayed below PDGRL (U = 1 and U = 1000) and Longest Connected Queue as ρ approached 1. So, in this setting, per-queue length information was not needed to learn the optimal action.
+
+These results were presented at the FURI Research Expo on December 4th, 2026:
+
+![POSTER PREVIEW](./Ahmad_FURI.png)
+
+[Link to ASU FURI Website](https://forge.engineering.asu.edu/furiproject/computational-analysis-of-an-improved-reinforcement-learning-queueing-algorithm/)
+
+**Limitations.** The proposed algorithm has only been tested on this simplified system, where a known non-RL policy (the cμ rule) is already optimal. Next steps are more complex systems (random connectivity, routing, Markov-modulated arrivals) and a formal proof of delay or throughput optimality.
+
+## Running it
+
+### Requirements
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### Choosing an algorithm
+
+The script contains both algorithms, and only one runs at a time. Right now the **PDGRL** section is active and the **New algo** section is commented out. To run the proposed algorithm, comment out the PDGRL block (from `compute_ypdgrl` through its `if __name__ == "__main__":`) and uncomment the New algo block.
+
+### Running locally
+
+```bash
+python3 queueing_rl.py
+```
+
+The full defaults take a long time on a laptop. For a quick test, lower `num_episodes`, `KMAX` and `NUMBER_OF_RHO_VALS`.
+
+### Running on an HPC cluster (Slurm)
+
+`sol_script.sh` is the job script used on ASU's Sol supercomputer. It requests 100 CPU cores, one for each ρ value, so the whole sweep runs in parallel:
+
+```bash
+#!/bin/bash
+#SBATCH -c 100
+#SBATCH -t 0-12
+#SBATCH --mem=16G
+
+module load mamba/latest
+source activate RL_queueing_env
+
+python3 queueing_rl.py
+```
+
+Submit it with `sbatch sol_script.sh`.
+
+NOTE: You will need a mamba environment that you name RL_queueing_env containing all the necessary python packages for the queueing_rl.py script. See this page on how to make a mamba environment on ASU Sol: [https://docs.rc.asu.edu/mamba](https://docs.rc.asu.edu/mamba)
+
+### Outputs
+
+Each run writes its files to the working directory, named with the run's start time:
+
+| File | Contents |
+|---|---|
+| `simulation_data_<time>.txt` | Every parameter used for the run |
+| `checkpoint_<time>.npz` | Partial results, updated as each ρ finishes |
+| `PDGRL_<time>.npz` / `NEW_<time>.npz` | Final ρ values and average backlog |
+| `PDGRL_<time>.xlsx` / `NEW_<time>.xlsx` | The same results as a spreadsheet |
+
+## Acknowledgments
+
+Thank you to Dr. Ahmed Ewaisha for his guidance and mentorship, and to the Fulton Undergraduate Research Initiative for supporting this work. Simulations ran on ASU Research Computing's Sol supercomputer.
+
+## References
+
+1. B. Liu, Q. Xie, and E. Modiano, "Reinforcement learning for optimal control of queueing systems," *2019 57th Annual Allerton Conference on Communication, Control, and Computing (Allerton)*, 2019, pp. 663–670.
+2. S. Krishnasamy et al., "On learning the cμ rule in single and parallel server networks," 2018. [arXiv:1802.06723](https://arxiv.org/abs/1802.06723)
+
+## License
+
+[MIT](LICENSE) © 2026 Asfar Ahmad
