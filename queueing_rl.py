@@ -287,6 +287,14 @@ def PDGRL_state_to_index_global(state_PDGRL, link_state):
 
     return int(PDGRL_index)
 
+# Exploration rate of the policy used DURING the given episode (episode_number >= 1)
+# The final episode only measures the learned policy, so it never explores. Otherwise, a state that
+# drew "explore" would be stuck with a random action for all KMAX time slots.
+def compute_epsilon(episode_number):
+    if (episode_number == num_episodes - 1):
+        return 0
+    return epsilon / (np.sqrt(episode_number - 1) + 1) # eps_0 / (sqrt(K) + 1)
+
 #########################################################################
 #
 # Algorithms
@@ -403,9 +411,10 @@ def compute_episode_new_algo(q_sys, q, n, pi, S_k, A_k, r_k, episode_number):
     ####################################
     # Step 6
     ####################################
+    eps_k = compute_epsilon(episode_number + 1) # this policy is used in the next episode
     for state in range(2**N_queue):
         # EXPLORE
-        if np.random.rand() < epsilon/(np.sqrt(episode_number)+1): # eps_0 / (sqrt(K) + 1)
+        if np.random.rand() < eps_k:
             valid_actions = np.where(q[state] != np.inf)[0]
             if len(valid_actions) > 0:
                 pi[state] = np.random.choice(valid_actions)
@@ -467,8 +476,7 @@ def choose_pdgrl_action(q, state, episode_number):
     if (episode_number == 0):
         return 0 # nothing learned yet
 
-    # uses the previous episode's number, since the policy is based on what was learned up to then
-    eps_k = epsilon / (np.sqrt(episode_number - 1) + 1)    # eps_0 / (sqrt(K) + 1)
+    eps_k = compute_epsilon(episode_number)
 
     # EXPLORE: uniform among feasible actions (nonempty and linked)
     if (random.random() < eps_k):
