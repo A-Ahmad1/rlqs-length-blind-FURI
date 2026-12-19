@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH -c 100
 #SBATCH -t 0-12
-#SBATCH --mem=16G
+#SBATCH --mem=32G
 
 module load mamba/latest
 

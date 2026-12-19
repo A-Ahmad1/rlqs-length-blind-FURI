@@ -36,7 +36,7 @@ The table above is for links that are always on. With `VARIABLE_CONNECTIONS = Tr
 
 The PDGRL algorithm in [1] is *model-based*. It counts observed transitions to estimate P̂(s′ | s, a), solves the estimated MDP with value iteration, and decides once per episode (with probability ε<sub>k</sub>) whether to explore.
 
-This code keeps PDGRL's structure: the truncated state space with buffer size U, the Longest Connected Queue fallback outside it, and exploration that decays as 1/√k. But it learns the Q-table *model-free*, with **first-visit Monte Carlo control**. After each episode it averages the observed discounted returns (γ = 0.95) into Q(s, a), then updates an ε-greedy policy for each state, with ε<sub>k</sub> = ε<sub>0</sub> / (√k + 1). The final episode, which measures the average backlog, uses the learned policy with no exploration (ε = 0). The proposed algorithm and the PDGRL baseline use the **same** learning loop and differ only in the state space, so the comparison isolates the effect of the state representation.
+This code keeps PDGRL's structure: the truncated state space with buffer size U, the Longest Connected Queue fallback outside it, and exploration that decays as 1/√k. But it learns the Q-table *model-free*, with **first-visit Monte Carlo control**. After each episode it averages the observed discounted returns (γ = 0.95) into Q(s, a), then updates an ε-greedy policy for each state, with ε<sub>k</sub> = ε<sub>0</sub> / (√k + 1). The final episode, which measures the average backlog, uses the learned policy with no exploration (ε = 0). Both algorithms only choose among queues that can be served (non-empty and connected). The proposed algorithm and the PDGRL baseline use the **same** learning loop and differ only in the state space, so the comparison isolates the effect of the state representation.
 
 Why the proposed state works here: the cμ rule serves the non-empty queue with the highest service rate. That decision depends only on *which* queues are non-empty, so the optimal policy is representable with 2<sup>N</sup> states. With random connectivity, the optimal action may depend on queue lengths, and that is what the experiments on this branch will test.
 
@@ -98,6 +98,16 @@ The script contains both algorithms, and each run uses one of them. Choose it wi
 | `--new` | The proposed algorithm |
 | `--pdgrl` | The PDGRL baseline |
 
+### Random seed
+
+The simulation is compiled with [Numba](https://numba.pydata.org/), which has its own random number generator. Set its seed with `--numba_seed` (default: 1049):
+
+```bash
+python3 queueing_rl.py --new --numba_seed=7
+```
+
+Each ρ value gets its own seed, computed from `--numba_seed` and its position in the sweep. Running the same code with the same parameters, seed, and package versions gives the same results, no matter how many workers are used. The seed is saved in `simulation_data_<time>.txt`.
+
 ### Running locally
 
 ```bash
@@ -105,7 +115,7 @@ python3 queueing_rl.py --new
 python3 queueing_rl.py --pdgrl
 ```
 
-The full defaults take a long time on a laptop. For a quick test, lower `num_episodes`, `KMAX` and `NUMBER_OF_RHO_VALS`.
+With the defaults, a full sweep of one algorithm takes about 25 seconds on a 12-core machine. For a quicker test, lower `num_episodes`, `KMAX` and `NUMBER_OF_RHO_VALS`.
 
 ### Running on an HPC cluster (Slurm)
 
@@ -130,6 +140,8 @@ Submit it with the flag for the algorithm you want:
 sbatch sol_script.sh --new
 sbatch sol_script.sh --pdgrl
 ```
+
+Other options work the same way, e.g. `sbatch sol_script.sh --new --numba_seed=7`.
 
 NOTE: You will need a mamba environment that you name RL_queueing_env containing all the necessary python packages for the queueing_rl.py script. See this page on how to make a mamba environment on ASU Sol: [https://docs.rc.asu.edu/mamba](https://docs.rc.asu.edu/mamba)
 

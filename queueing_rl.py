@@ -1,7 +1,7 @@
 import argparse
 import numpy as np
-import random
 import pandas as pd
+from numba import njit # compiles the simulation to machine code
 from tqdm import tqdm # Progress bar
 from concurrent.futures import ProcessPoolExecutor, as_completed # Parallel processing
 import multiprocessing as mp
@@ -31,6 +31,8 @@ VARIABLE_CONNECTIONS = True # if False, every link is always on
 PROB_LINKED = np.array([0.9, 0.8]) # one value per queue, ignored if VARIABLE_CONNECTIONS is False
 # Note: Be careful about choosing good parameters for p_i, c_i, and lambda_i, since the rules for convergence change
 # Add extra parameters code here
+
+DEFAULT_NUMBA_SEED = 1049 # change it for one run with --numba_seed=<seed>
 
 AVG_PROB_SUCCESS = 0.5
 NUMBER_OF_RHO_VALS = 100
@@ -68,232 +70,212 @@ def compute_lambda_prob_success(rho):
 
     return [lmbda_ret, prob_success_ret]
 
-#############################################
-# PDGRL Efficiency Constants
-#############################################
-# Precomputed table of which actions are infeasible in each state
-# State index layout (must match PDGRL_state_to_index_global):
-#     index = length_index + NUM_LENGTH_STATES * link_index
-# length_index has one base (U + 1) digit per queue, link_index has one bit per queue.
+##########################################################################
+# State indices
+#
+# NOTE: functions marked @njit are compiled by numba. They treat the global parameters above as
+#       constants, so change parameters by editing this file, not while the program is running.
+#
+# In all of them:
+#     L[i]  = number of packets in queue i
+#     on[i] = True if the link of queue i is on
+##########################################################################
+
 NUM_LENGTH_STATES = (BUFFER_SIZE_U + 1)**N_queue
-S_EFFICIENCY = NUM_LENGTH_STATES * (2**N_queue if VARIABLE_CONNECTIONS else 1)
-STATES_EFFICIENCY = np.arange(S_EFFICIENCY)[:, None]                          # (S, 1)
-POWERS_EFFICIENCY = (BUFFER_SIZE_U + 1) ** np.arange(N_queue)      # (N,)
-# True where the action is infeasible: the queue is empty or its link is off
-EMPTY_EFFICIENCY = ((STATES_EFFICIENCY // POWERS_EFFICIENCY) % (BUFFER_SIZE_U + 1)) == 0 # (S, N) boolean
-if VARIABLE_CONNECTIONS:
-    EMPTY_EFFICIENCY |= (((STATES_EFFICIENCY // NUM_LENGTH_STATES) >> np.arange(N_queue)) & 1) == 0
+NUM_STATES_PDGRL = NUM_LENGTH_STATES * (2**N_queue if VARIABLE_CONNECTIONS else 1)
+NUM_STATES_NEW = 2**N_queue
 
-# Create the Queue class
-# Holds num_packets in the queue i
-# the length of the queue is initialized, and at each step the number of packets in the queue is updated
-# based on the specified lambda value. 
-class Queue:
-    # Specify initial number of packets in queue, how many packets the queue can hold buffer_length, and arrival of packets per unit time lambda
-    def __init__(self, initial_packets, buffer_length, lmbda, prob_success, c_weight, prob_linked): # technically name collision/variable shadowing
-        self.num_packets = initial_packets
-        self.buffer_length = buffer_length
-        
-        self.c_weight = c_weight
-        self.lmbda = lmbda
-        self.prob_success = prob_success
-        self.prob_linked = prob_linked
-        self.is_linked = queue_is_initially_on
+# A queue can be served if it is nonempty AND its link is on
+@njit
+def can_serve(L, on, i):
+    return L[i] > 0 and on[i]
 
-        self.exceeds_U = self.num_packets > self.buffer_length
-
-        self.update_U()
-        self.update_s()
-        
-    # Run for some len_time corresponding to length of time in slot k
-    # and add the number of packets to this queue based on that len_time and lambda for the poisson distribution of packet arrival
-    def step(self, len_time):
-        # Packets will be added to the queue regardless of whether linked or not
-
-        #### POISSON PROCESS
-        additional_packets = np.random.poisson(len_time * self.lmbda)
-
-        #### BERNOULLI PROCESS
-        # additional_packets = np.random.binomial(len_time, self.lmbda) 
-
-
-        self.num_packets = self.num_packets + additional_packets
-
-        # Update queue's link status to server
-        # Must come before update_s(), since s depends on the link
-        self.update_link()
-
-        self.update_U()
-        self.update_s()
-
-    # Process one packet from the queue, should be called based on the Action (i.e. if the action is for queue 4, then queue 4 should be process'ed)
-    # Must process **after** taking a step. otherwise could mess with the update_link() 
-    def process(self):
-        # Don't do anything if link is off.
-        if (not self.is_linked):
-            return
-
-        if (random.random() < self.prob_success): # If successful, then process. Otherwise, do nothing
-            if (self.num_packets > 0):
-                self.num_packets = self.num_packets - 1
-
-            self.update_U()
-            self.update_s()
-
-    ##########################################################################
-    #
-    # Internal Helper Functions
-    # 
-    ##########################################################################
-    # s = 1 if the queue can be served right now (nonempty AND linked), otherwise 0
-    # NOTE: one bit holds both statuses, so s = 0 does not say whether the queue is empty or disconnected
-    def update_s(self):
-        if (self.num_packets > 0 and self.is_linked):
-            self.s = 1
-        else:
-            self.s = 0
-
-    def update_U(self):
-        self.exceeds_U = self.num_packets > self.buffer_length
-
-    # Each time slot, the link is on with probability prob_linked
-    def update_link(self):
-        if (VARIABLE_CONNECTIONS):
-            self.is_linked = (random.random() < self.prob_linked)
-        else:
-            self.is_linked = True
-
-# Create a QueueSystem class
-# Uses a list to hold all the queues
-# Also holds the queue_system_state array, array of 0s and 1s corresponding to whether the queues can be served (nonempty and linked)
-class QueueSystem:
-    # Change packets_per_queue and lmbda to lists/arrays for better generalization
-    # Probably the buffer_length should be the same for all
-    def __init__(self, num_queues, packets_per_queue, buffer_length, lmbda, prob_success, c_weights):
-        self.queue_system = []
-        self.queue_system_state = np.zeros(num_queues, dtype=int)
-        self.queue_system_state_PDGRL = np.zeros(num_queues, dtype=int)
-        self.queue_system_links = np.zeros(num_queues, dtype=int) # 1 if the link is on, 0 if off
-        
-        self.sys_exceeds_U = False # just an initialization. will be updated in update_system_state
-
-        for i in range(num_queues):
-            lmbda_curr = lmbda[i]
-            prob_success_curr = prob_success[i]
-            c_curr = c_weights[i]
-            queue_curr = Queue(packets_per_queue, buffer_length, lmbda_curr, prob_success_curr, c_curr, PROB_LINKED[i])
-            self.queue_system.append(queue_curr)
-
-        self.update_system_state()
-
-    # makes each queue run one step for specified len_time
-    def step_all(self, len_time):
-        for queue in self.queue_system:
-            queue.step(len_time)
-
-        self.update_system_state()
-
-
-    # INDEPENDENT OF QUEUE TO SERVER LINK
-    # Meant more for efficiency in the program
-    # resets an already allocated queue_system object instead of
-    # generating an entirely new one.
-    def reset_system(self):
-        for queue in self.queue_system:
-            queue.num_packets = 0
-            queue.update_U()
-            queue.update_s() 
-            # don't update link
-
-        self.update_system_state()
-
-    #########################################################################
-    # Note: need to use the following functions rather than just calling
-    #       the queues directly, so that the system_state is updated
-    #########################################################################
-    
-    # step a specified queue
-    def step_queue(self, queue_num, len_time): 
-        self.queue_system[queue_num].step(len_time)
-        
-        self.update_system_state()
-
-    # process one packet in a specified queue
-    def process_queue(self, queue_num):
-        self.queue_system[queue_num].process()
-
-        self.update_system_state()
-
-    # used for the 2^N state spaces input to q(state, Action), to avoid a weird mess of input indices
-    # ONLY for new algo
-    def state_to_index(self):
-        state_index = 0
-        
-        for index in range(len(self.queue_system_state)):
-            state_index += self.queue_system_state[index] * (2**index)
-        
-        return int(state_index)
-
-    # ONLY for PDGRL. Returns -1 if outside the truncated state space
-    # Just a wrapper, so it always agrees with PDGRL_state_to_index_global
-    def pdgrl_index(self):
-        return PDGRL_state_to_index_global(self.queue_system_state_PDGRL, self.queue_system_links)
-
-    #########################################################################
-    # Helper function(s)
-    #########################################################################
-
-    # NOTE: small efficiency increase here is possible.
-    #       instead of looping through the entire queue with a function, 
-    #       just update that particular index of queue_system_state that got updated
-    #       only really matters for very large queues
-    def update_system_state(self):
-        self.sys_exceeds_U = False
-        for index in range(len(self.queue_system)):
-            self.queue_system_state[index] = self.queue_system[index].s
-            self.queue_system_state_PDGRL[index] = self.queue_system[index].num_packets
-            self.queue_system_links[index] = int(self.queue_system[index].is_linked)
-
-            if (self.queue_system[index].exceeds_U):
-                self.sys_exceeds_U = True
-            
-            
-# generally a very useful function to have globally
-# [Q0.s, Q1.s, Q2.s, ...]
+# State for the new algo: one bit per queue, 1 if the queue can be served, otherwise 0
 # [0,0] -> 0
 # [0,1] -> 2 (the list is backwards, in binary it should be 10 not 01)
-# ...
 # [1,1] -> 3
-# etc
-def state_to_index_global(state):
+# NOTE: one bit holds both statuses, so 0 does not say whether the queue is empty or disconnected
+@njit
+def state_to_index_global(L, on):
     state_index = 0
-    for index in range(len(state)):
-        state_index += state[index] * (2**index)
-        
-    return int(state_index)
+    for i in range(N_queue):
+        if can_serve(L, on, i):
+            state_index += 2**i
 
-# similar to state_to_index_global function, just base (U + 1) instead of base 2,
+    return state_index
+
+# State for PDGRL: one base (U + 1) digit per queue for its length,
 # plus one bit per queue for the link status when VARIABLE_CONNECTIONS is on
+#     index = length_index + NUM_LENGTH_STATES * link_index
 # Returns -1 if any queue exceeds U (outside the truncated state space, so LCQ should be used)
-# NOTE: EMPTY_EFFICIENCY decodes this same layout, so change both together
-def PDGRL_state_to_index_global(state_PDGRL, link_state):
+@njit
+def PDGRL_state_to_index_global(L, on):
     PDGRL_index = 0
-    for index in range(len(state_PDGRL)):
-        if (state_PDGRL[index] > BUFFER_SIZE_U):
+    for i in range(N_queue):
+        if L[i] > BUFFER_SIZE_U:
             return -1
-        PDGRL_index += state_PDGRL[index] * ((BUFFER_SIZE_U + 1) ** index)
-        if (VARIABLE_CONNECTIONS):
-            PDGRL_index += link_state[index] * NUM_LENGTH_STATES * (2 ** index)
+        PDGRL_index += L[i] * (BUFFER_SIZE_U + 1)**i
+        if VARIABLE_CONNECTIONS and on[i]:
+            PDGRL_index += NUM_LENGTH_STATES * 2**i
 
-    return int(PDGRL_index)
+    return PDGRL_index
+
+##########################################################################
+# Choosing actions
+##########################################################################
 
 # Exploration rate of the policy used DURING the given episode (episode_number >= 1)
 # The final episode only measures the learned policy, so it never explores. Otherwise, a state that
 # drew "explore" would be stuck with a random action for all KMAX time slots.
+@njit
 def compute_epsilon(episode_number):
-    if (episode_number == num_episodes - 1):
-        return 0
+    if episode_number == num_episodes - 1:
+        return 0.0
     return epsilon / (np.sqrt(episode_number - 1) + 1) # eps_0 / (sqrt(K) + 1)
+
+# Longest CONNECTED queue. If every link is off, returns 0, since no action does anything
+@njit
+def longest_connected_queue(L, on):
+    action = 0
+    longest = -1
+    for i in range(N_queue):
+        if on[i] and L[i] > longest:
+            longest = L[i]
+            action = i
+
+    return action
+
+# Epsilon-greedy action for one state, only considering queues that can be served.
+# Called the first time the state is visited in an episode. q only changes at the end of an episode,
+# so this is equivalent to choosing an action for every state before the episode starts.
+# If no queue can be served, returns 0, since no action does anything
+#
+# NOTE: small change to the new algo: it used to learn that a queue can't be served by trying it once
+#       (which set q to inf). Now it never picks such a queue, same as PDGRL. Trying it cost a whole
+#       early episode of growing backlog, which could skew q enough to learn a worse policy.
+@njit
+def choose_action(q, state, L, on, episode_number):
+    action = 0
+    if episode_number == 0:
+        return action # nothing learned yet
+
+    # EXPLORE: uniform among the queues that can be served
+    if np.random.random() < compute_epsilon(episode_number):
+        count = 0
+        for i in range(N_queue):
+            if can_serve(L, on, i):
+                count += 1
+                # keep the count-th option with probability 1/count, which makes every option equally likely
+                if np.random.random() * count < 1:
+                    action = i
+
+    # EXPLOIT: lowest q (expected backlog) among the queues that can be served
+    else:
+        lowest_q = np.inf
+        for i in range(N_queue):
+            if can_serve(L, on, i) and q[state, i] < lowest_q:
+                lowest_q = q[state, i]
+                action = i
+
+    return action
+
+##########################################################################
+# Simulation, used by both algorithms
+#
+# The algorithms only differ in their state index, and in PDGRL falling back to LCQ when a queue
+# exceeds U.
+#
+# Trains for num_episodes - 1 episodes of K_time_slots, then runs one final episode of KMAX time slots
+# with no learning or exploration. Returns the average total packets in the final episode.
+##########################################################################
+
+@njit
+def simulate(is_pdgrl, lmbda, prob_success, prob_linked, seed):
+    np.random.seed(seed) # numba has its own random generator, separate from numpy's
+
+    num_states = NUM_STATES_PDGRL if is_pdgrl else NUM_STATES_NEW
+    q = np.zeros((num_states, N_queue))
+    n = np.zeros((num_states, N_queue), dtype=np.int64)
+    pi = np.zeros(num_states, dtype=np.int64)
+    stamp = np.full(num_states, -1, dtype=np.int64) # the last episode in which pi[state] was chosen
+
+    r_k = np.zeros(K_time_slots, dtype=np.int64)
+    # the state, if time slot k was its first visit this episode and q should be updated, otherwise -1
+    first_visit_k = np.zeros(K_time_slots, dtype=np.int64)
+
+    L = np.zeros(N_queue, dtype=np.int64)
+    on = np.full(N_queue, queue_is_initially_on)
+
+    for episode_number in range(num_episodes):
+        is_final = (episode_number == num_episodes - 1)
+        curr_K_time_slots = KMAX if is_final else K_time_slots
+        final_total = 0
+        L[:] = initial_packets
+
+        ####################################
+        # Step 3
+        ####################################
+        for k in range(curr_K_time_slots):
+
+            # 1. ARRIVALS happen first (Poisson process), then each link turns on or off
+            # Packets are added to the queue regardless of whether it is linked or not
+            for i in range(N_queue):
+                L[i] += np.random.poisson(time_slot_length * lmbda[i])
+                on[i] = (np.random.random() < prob_linked[i]) if VARIABLE_CONNECTIONS else True
+
+            # 2. See what the state is after arrivals
+            state = PDGRL_state_to_index_global(L, on) if is_pdgrl else state_to_index_global(L, on)
+
+            # 3. CHOOSE and ACT (Process)
+            is_first_visit = False
+            if state == -1: # outside PDGRL's state space, i.e. exceeds U, take LCQ action
+                action = longest_connected_queue(L, on)
+            else:
+                # First visit this episode: choose an action, then keep it for the rest of the episode
+                if stamp[state] != episode_number:
+                    is_first_visit = True
+                    pi[state] = choose_action(q, state, L, on, episode_number)
+                    stamp[state] = episode_number
+                action = pi[state]
+
+            served = can_serve(L, on, action)
+            if served and np.random.random() < prob_success[action]: # Bernoulli service
+                L[action] -= 1
+
+            # 4. RECORD REWARD (The penalty for the resulting backlog)
+            # This should be the packets remaining AFTER you tried to serve them
+            total_packets = L.sum()
+            if is_final:
+                final_total += total_packets # only the average is needed, so don't store every time slot
+            else:
+                r_k[k] = total_packets
+                first_visit_k[k] = state if (is_first_visit and served) else -1
+
+        if is_final:
+            return final_total / KMAX
+
+        ####################################
+        # Step 4 & 5
+        ####################################
+        # Go backwards to compute the return G of each time slot, and update q on first visits.
+        # The action is fixed for the whole episode, so the first visit to a state is also the
+        # first visit to its (state, action) pair.
+        G = 0.0
+        for k in range(K_time_slots - 1, -1, -1):
+            G = r_k[k] + gamma * G
+            state = first_visit_k[k]
+            if state != -1:
+                action = pi[state]
+                n[state, action] += 1
+                q[state, action] = (n[state, action] * q[state, action] + G) / (n[state, action] + 1)
+
+        ####################################
+        # Step 6
+        ####################################
+        # The policy update happens in step 3: choose_action() picks the action for a state
+        # the first time it is visited in the next episode.
+
+    return np.nan # only reached if num_episodes is 0
 
 #########################################################################
 #
@@ -305,295 +287,20 @@ def compute_epsilon(episode_number):
 #
 #########################################################################
 
-##########################################################################
-# New algo
-##########################################################################
+# Each rho value gets its own seed, computed from numba_seed and its position i in RHO_VALS.
+# So the results don't depend on which worker runs which rho, or on num_workers.
+def compute_rho_seed(numba_seed, i):
+    return np.random.SeedSequence([numba_seed, i]).generate_state(1)[0]
 
-def compute_ynew(lambda_current, prob_success_current):
-    q = np.zeros([2**N_queue, N_queue])
-    n = np.zeros([2**N_queue, N_queue])
-    pi = np.zeros([2**N_queue])
-
-    # Changing K time slot iterations count proportional to sqrt episode k
-    K_time_slots_max = KMAX # ALT ######int(K_time_slots*(np.sqrt(num_episodes)+1))
-
-    S_k = np.zeros([K_time_slots_max, N_queue], dtype=int)
-    A_k = np.zeros(K_time_slots_max, dtype=int)
-    r_k = np.zeros(K_time_slots_max, dtype=int)
-
-    final_rk = np.zeros(K_time_slots_max, dtype=int)
-
-    # NOTE: Faster to just make a q_sys and reset it to 0 each time, rather than re-instantiate it over>
-    q_sys = QueueSystem(N_queue, initial_packets, BUFFER_SIZE_U, lambda_current, prob_success_current, C_WEIGHTS) # initial_packets = 0 ->
-
-    for episode_number in tqdm(range(num_episodes)):
-        final_rk = compute_episode_new_algo(q_sys, q, n, pi, S_k, A_k, r_k, episode_number)
-
-    ynew = np.average(final_rk)
-    # print("cost, q, table:")
-    # print(q)
-    # print("lambda_vals:", lambda_current, "p = mu vals:", prob_success_current)
-    return ynew
-
-def compute_episode_new_algo(q_sys, q, n, pi, S_k, A_k, r_k, episode_number):
-    q_sys.reset_system()
-
-    #### ALT #####
-    if (episode_number == num_episodes-1):
-        curr_K_time_slots = KMAX # Maybe a bad idea to use KMAX instead of K_time_slots_max? probably doesn't matter
-    else:
-        curr_K_time_slots = K_time_slots
-
-    ####################################
-    # Step 3
-    ####################################
-
-    for k in range(curr_K_time_slots):
-
-        # 1. ARRIVALS happen first
-        q_sys.step_all(time_slot_length)
-
-        # 2. See what the state is after arrivals
-        S_k[k] = q_sys.queue_system_state
-
-        # 3. CHOOSE and ACT (Process)
-        A_k[k] = pi[q_sys.state_to_index()]
-        q_sys.process_queue(A_k[k])
-        # 4. RECORD REWARD (The penalty for the resulting backlog)
-        # This should be the packets remaining AFTER you tried to serve them
-        r_k[k] = 0
-        for queue in q_sys.queue_system:
-            r_k[k] += queue.num_packets
-
-
-    ####################################
-    # Step 4 & 5
-    ####################################
-    # Optmized for better memory effficiency
-    # Previous steps 4&5 blew up memory at 100,000 = K and episodes = 100
-
-    visited_pairs = [(state_to_index_global(S_k[k]), A_k[k]) for k in range(curr_K_time_slots)]
-
-    # -----------------------
-    # PASS 1: compute returns
-    # -----------------------
-    G = np.zeros(curr_K_time_slots)
-    G_t = 0
-
-    for k in reversed(range(curr_K_time_slots)):
-        G_t = r_k[k] + gamma * G_t
-        G[k] = G_t
-
-    # -----------------------
-    # PASS 2: first-visit updates
-    # -----------------------
-    seen = set()
-
-    # Update Time_slot_length with episode number
-    # Place more emphasis on learning from later episodes, as compared to equally among all episodes.
-    # Note: this may or may not mean "stronger influence from later episodes"
-    #       it mostly just means we arent wasting time_slots on stupid decisions at the start of the episodes run
-    for k in range(curr_K_time_slots):
-        state, action = visited_pairs[k]
-
-        if (state, action) not in seen:
-            n[state,action] += 1
-
-            is_nonempty = ((state >> action) & 1) == 1
-            if(is_nonempty):
-                q[state, action] = ((n[state, action])*(q[state, action]) + G[k]) / (n[state, action] + 1)
-
-            else:
-                q[state, action] = np.inf
-
-            seen.add((state, action))
-
-    ####################################
-    # Step 6
-    ####################################
-    eps_k = compute_epsilon(episode_number + 1) # this policy is used in the next episode
-    for state in range(2**N_queue):
-        # EXPLORE
-        if np.random.rand() < eps_k:
-            valid_actions = np.where(q[state] != np.inf)[0]
-            if len(valid_actions) > 0:
-                pi[state] = np.random.choice(valid_actions)
-            else:
-                pi[state] = 0 # Default for state 000
-        # EXPLOIT
-        else:
-            pi[state] = np.argmin(q[state])
-
-    return r_k
-
-def worker_new(i_rho):
-    i, rho = i_rho
-
-    # compute lambda from rho
+def worker_new(i, rho, numba_seed):
     lambda_current, prob_success_current = compute_lambda_prob_success(rho)
-
-    # run full simulation
-    y = compute_ynew(lambda_current, prob_success_current)
+    y = simulate(False, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
 
     return i, y
 
-
-##########################################################################
-# PDGRL algo
-##########################################################################
-
-def compute_ypdgrl(lambda_current, prob_success_current):
-    # This function is the setup
-    q = np.zeros([S_EFFICIENCY, N_queue])
-    q[EMPTY_EFFICIENCY] = np.inf
-    n = np.zeros([S_EFFICIENCY, N_queue])
-    pi = np.zeros(S_EFFICIENCY, dtype=int)
-    stamp = np.full(S_EFFICIENCY, -1) # the last episode in which pi[state] was chosen
-
-    # Changing K time slot iterations count proportional to sqrt episode k 
-    K_time_slots_max = KMAX # ALT ######int(K_time_slots*(np.sqrt(num_episodes)+1))
-
-    S_k = np.zeros(K_time_slots_max, dtype=int) # state indices, from pdgrl_index()
-    A_k = np.zeros(K_time_slots_max, dtype=int)
-    r_k = np.zeros(K_time_slots_max, dtype=int)
-
-    final_rk = np.zeros(K_time_slots_max, dtype=int)
-
-    # NOTE: Faster to just make a q_sys and reset it to 0 each time, rather than re-instantiate it over and over
-    q_sys = QueueSystem(N_queue, initial_packets, BUFFER_SIZE_U, lambda_current, prob_success_current, C_WEIGHTS)
-
-    for episode_number in tqdm(range(num_episodes)):
-        final_rk = compute_episode_pdgrl_algo(q_sys, q, n, pi, stamp, S_k, A_k, r_k, episode_number)
-
-    ypdgrl = np.average(final_rk)
-
-    return ypdgrl
-
-# Epsilon-greedy action for one state. Called the first time the state is visited in an episode.
-# q only changes at the end of an episode, so this is equivalent to choosing an action for every
-# state before the episode starts, without the O(U^N) cost.
-def choose_pdgrl_action(q, state, episode_number):
-    if (episode_number == 0):
-        return 0 # nothing learned yet
-
-    eps_k = compute_epsilon(episode_number)
-
-    # EXPLORE: uniform among feasible actions (nonempty and linked)
-    if (random.random() < eps_k):
-        feasible = np.flatnonzero(~EMPTY_EFFICIENCY[state])
-        return random.choice(feasible) if feasible.size > 0 else 0
-
-    # EXPLOIT: infeasible actions are inf, so argmin skips them
-    return np.argmin(q[state])
-
-def compute_episode_pdgrl_algo(q_sys, q, n, pi, stamp, S_k, A_k, r_k, episode_number):
-    # This function is the actual computations
-    q_sys.reset_system()
-
-    #### ALT #####
-    if (episode_number == num_episodes-1):
-        curr_K_time_slots = KMAX # Maybe a bad idea to use KMAX instead of K_time_slots_max? probably doesn't matter 
-    else:
-        curr_K_time_slots = K_time_slots 
-    
-    ####################################
-    # Step 3
-    ####################################
-
-    for k in range(curr_K_time_slots):
-
-        # 1. ARRIVALS happen first
-        q_sys.step_all(time_slot_length)
-
-        # 2. See what the state is after arrivals
-        S_k[k] = q_sys.pdgrl_index() # -1 if outside the state space
-
-        # 3. CHOOSE and ACT (Process)
-        # if outside state space, i.e. exceeds U, take LCQ action (longest CONNECTED queue)
-        if (S_k[k] == -1):
-            # # maxweight action (dont do this, just for the counterexample)
-            # A_k[k] = max(range(len(q_sys.queue_system)), key=lambda i: (q_sys.queue_system[i].num_packets*q_sys.queue_system[i].prob_success))
-
-            connected = np.flatnonzero(q_sys.queue_system_links)
-            if (connected.size > 0):
-                A_k[k] = connected[np.argmax(q_sys.queue_system_state_PDGRL[connected])]
-            else:
-                A_k[k] = 0 # every link is off, so no action does anything
-        else:
-            state = S_k[k]
-            # First visit this episode: choose an action, then keep it for the rest of the episode
-            if (stamp[state] != episode_number):
-                pi[state] = choose_pdgrl_action(q, state, episode_number)
-                stamp[state] = episode_number
-            A_k[k] = pi[state]
-        q_sys.process_queue(A_k[k])
-        # 4. RECORD REWARD (The penalty for the resulting backlog)
-        # This should be the packets remaining AFTER you tried to serve them
-        r_k[k] = 0
-        for queue in q_sys.queue_system:
-            r_k[k] += queue.num_packets
-
-
-    ####################################
-    # Step 4 & 5
-    ####################################
-    # Optmized for better memory effficiency
-    # Previous steps 4&5 blew up memory at 100,000 = K and episodes = 100
-    # (-1, -1) means that, at this timeslot k, there was not a valid visited pair within the state space (i.e. LCQ was used)
-    # NOTE: We should make sure there is a visited pair for each index k, for the rest of the STEP 5 code to work.
-    visited_pairs = [(S_k[k], A_k[k]) if S_k[k] >= 0 else (-1, -1) for k in range(curr_K_time_slots)]
-
-    # -----------------------
-    # PASS 1: compute returns
-    # -----------------------
-    G = np.zeros(curr_K_time_slots)
-    G_t = 0
-
-    for k in reversed(range(curr_K_time_slots)):
-        G_t = r_k[k] + gamma * G_t
-        G[k] = G_t
-
-    # -----------------------
-    # PASS 2: first-visit updates
-    # -----------------------
-    seen = set()
-    seen.add((-1, -1)) # ignore invalid (state, action) pair for visited_pairs
-
-    # Update Time_slot_length with episode number
-    # Place more emphasis on learning from later episodes, as compared to equally among all episodes.
-    # Note: this may or may not mean "stronger influence from later episodes"
-    #       it mostly just means we arent wasting time_slots on stupid decisions at the start of the episodes run
-    for k in range(curr_K_time_slots):
-        state, action = visited_pairs[k]
-        if (state, action) not in seen:
-            n[state,action] += 1
-
-            is_nonempty = not EMPTY_EFFICIENCY[state, action] # nonempty and linked
-            if(is_nonempty):
-                q[state, action] = ((n[state, action])*(q[state, action]) + G[k]) / (n[state, action] + 1)
-
-            # already did this elsewhere
-            # else:
-            #     q[state, action] = np.inf
-
-            seen.add((state, action))
-
-    ####################################
-    # Step 6
-    ####################################
-    # The policy update happens in step 3: choose_pdgrl_action() picks the action for a state
-    # the first time it is visited in the next episode.
-
-    return r_k
-
-def worker_pdgrl(i_rho):
-    i, rho = i_rho
-
-    # compute lambda from rho
+def worker_pdgrl(i, rho, numba_seed):
     lambda_current, prob_success_current = compute_lambda_prob_success(rho)
-
-    # run full simulation
-    y = compute_ypdgrl(lambda_current, prob_success_current)
+    y = simulate(True, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
 
     return i, y
 
@@ -607,13 +314,14 @@ ALGORITHMS = {
     "pdgrl": (worker_pdgrl, "y_pdgrl"),
 }
 
-def main(algo):
+def main(algo, numba_seed):
     worker, y_key = ALGORITHMS[algo]
     label = algo.upper() # "NEW" or "PDGRL", used in output file names
 
     with open(f"simulation_data_{simulation_start_time}.txt", "w") as file:
         file.write(f"Simulation Data for {label} Algorithm {simulation_start_time}\n\n")
         file.write("----------------------------------------------------------------------------\n\n")
+        file.write(f"numba_seed = {numba_seed}\n")
         file.write(f"num_episodes = {num_episodes}\n")
         file.write(f"N_queue = {N_queue}\n")
         file.write(f"K_time_slots = {K_time_slots}\n")
@@ -660,7 +368,7 @@ def main(algo):
         for i, rho in enumerate(x_axis):
 
             # submit job (DO NOT wait here)
-            futures.append(executor.submit(worker, (i, rho)))
+            futures.append(executor.submit(worker, i, rho, numba_seed))
 
         # now collect results as they finish
         for f in tqdm(as_completed(futures), total=len(futures)):
@@ -689,8 +397,11 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--new", dest="algo", action="store_const", const="new", help="run the new algorithm")
     group.add_argument("--pdgrl", dest="algo", action="store_const", const="pdgrl", help="run the PDGRL algorithm")
+    parser.add_argument("--numba_seed", type=int, default=DEFAULT_NUMBA_SEED, help="random seed for the simulation, 0 or larger (default: %(default)s)")
     args = parser.parse_args()
+    if args.numba_seed < 0:
+        parser.error("--numba_seed must be 0 or larger")
 
     mp.set_start_method("spawn", force=True)
-    main(args.algo)
+    main(args.algo, args.numba_seed)
 
