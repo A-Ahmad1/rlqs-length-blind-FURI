@@ -71,8 +71,7 @@ def compute_lambda_prob_success(rho):
 #############################################
 # PDGRL Efficiency Constants
 #############################################
-# EFFICIENCY BONUS FOR STEP 6 IN EPISODE COMPUTATIONS
-# vectorized with numpy arrays instead of using a for loop...
+# Precomputed table of which actions are infeasible in each state
 # State index layout (must match PDGRL_state_to_index_global):
 #     index = length_index + NUM_LENGTH_STATES * link_index
 # length_index has one base (U + 1) digit per queue, link_index has one bit per queue.
@@ -439,7 +438,8 @@ def compute_ypdgrl(lambda_current, prob_success_current):
     q = np.zeros([S_EFFICIENCY, N_queue])
     q[EMPTY_EFFICIENCY] = np.inf
     n = np.zeros([S_EFFICIENCY, N_queue])
-    pi = np.zeros([S_EFFICIENCY])
+    pi = np.zeros(S_EFFICIENCY, dtype=int)
+    stamp = np.full(S_EFFICIENCY, -1) # the last episode in which pi[state] was chosen
 
     # Changing K time slot iterations count proportional to sqrt episode k 
     K_time_slots_max = KMAX # ALT ######int(K_time_slots*(np.sqrt(num_episodes)+1))
@@ -454,13 +454,31 @@ def compute_ypdgrl(lambda_current, prob_success_current):
     q_sys = QueueSystem(N_queue, initial_packets, BUFFER_SIZE_U, lambda_current, prob_success_current, C_WEIGHTS)
 
     for episode_number in tqdm(range(num_episodes)):
-        final_rk = compute_episode_pdgrl_algo(q_sys, q, n, pi, S_k, A_k, r_k, episode_number)
+        final_rk = compute_episode_pdgrl_algo(q_sys, q, n, pi, stamp, S_k, A_k, r_k, episode_number)
 
     ypdgrl = np.average(final_rk)
 
     return ypdgrl
 
-def compute_episode_pdgrl_algo(q_sys, q, n, pi, S_k, A_k, r_k, episode_number):
+# Epsilon-greedy action for one state. Called the first time the state is visited in an episode.
+# q only changes at the end of an episode, so this is equivalent to choosing an action for every
+# state before the episode starts, without the O(U^N) cost.
+def choose_pdgrl_action(q, state, episode_number):
+    if (episode_number == 0):
+        return 0 # nothing learned yet
+
+    # uses the previous episode's number, since the policy is based on what was learned up to then
+    eps_k = epsilon / (np.sqrt(episode_number - 1) + 1)    # eps_0 / (sqrt(K) + 1)
+
+    # EXPLORE: uniform among feasible actions (nonempty and linked)
+    if (random.random() < eps_k):
+        feasible = np.flatnonzero(~EMPTY_EFFICIENCY[state])
+        return random.choice(feasible) if feasible.size > 0 else 0
+
+    # EXPLOIT: infeasible actions are inf, so argmin skips them
+    return np.argmin(q[state])
+
+def compute_episode_pdgrl_algo(q_sys, q, n, pi, stamp, S_k, A_k, r_k, episode_number):
     # This function is the actual computations
     q_sys.reset_system()
 
@@ -494,7 +512,12 @@ def compute_episode_pdgrl_algo(q_sys, q, n, pi, S_k, A_k, r_k, episode_number):
             else:
                 A_k[k] = 0 # every link is off, so no action does anything
         else:
-            A_k[k] = pi[S_k[k]]
+            state = S_k[k]
+            # First visit this episode: choose an action, then keep it for the rest of the episode
+            if (stamp[state] != episode_number):
+                pi[state] = choose_pdgrl_action(q, state, episode_number)
+                stamp[state] = episode_number
+            A_k[k] = pi[state]
         q_sys.process_queue(A_k[k])
         # 4. RECORD REWARD (The penalty for the resulting backlog)
         # This should be the packets remaining AFTER you tried to serve them
@@ -547,50 +570,11 @@ def compute_episode_pdgrl_algo(q_sys, q, n, pi, S_k, A_k, r_k, episode_number):
 
             seen.add((state, action))
 
-    ################################
-    # EXTREMELY INEFFICIENT! DO NOT DO THIS!
-    # for loop of O(U^N), ridiculously bad for large U
-    ####################################
-
-    # # # NOTE: Do the "q[state, action] = np.inf" manually for all invalid places
-    # # # This is so that if you haven't visited every state in the episode, then the code does not break.
-    # for state in range((BUFFER_SIZE_U + 1)**N_queue): # 0 through U^N-1
-    #     for action in range(N_queue):
-    #         is_empty = ( (state // (BUFFER_SIZE_U + 1)**action) % (BUFFER_SIZE_U + 1)) == 0 
-    #         if (is_empty):
-    #             q[state, action] = np.inf
-    
     ####################################
     # Step 6
     ####################################
-    # for state in range((BUFFER_SIZE_U + 1)**N_queue):
-    #     # EXPLORE
-    #     if np.random.rand() < epsilon/(np.sqrt(episode_number)+1): # eps_0 / (sqrt(K) + 1)
-    #         valid_actions = np.where( np.isfinite(q[state]) & (n[state] > 0))[0] # elementwise and, to avoid numpy ambiguous truth value error for arrays
-    #         if len(valid_actions) > 0:
-    #             pi[state] = np.random.choice(valid_actions)
-    #         else:
-    #             pi[state] = 0 # Default for state 000
-    #     # EXPLOIT
-    #     else:
-    #         pi[state] = np.argmin(q[state])
-
-
-    ####################################
-    # Step 6 (Efficient)
-    ####################################
-
-    eps_k = epsilon / (np.sqrt(episode_number) + 1)    # eps_0 / (sqrt(K) + 1)
-
-    # EXPLOIT: default for every state. Empty-queue actions are inf, so argmin skips them.
-    pi[:] = q.argmin(axis=1)
-
-    # EXPLORE: only the states that drew "explore"
-    explore_states = np.flatnonzero(np.random.rand(S_EFFICIENCY) < eps_k)
-    if explore_states.size:
-        scores = np.random.rand(explore_states.size, N_queue)
-        scores[EMPTY_EFFICIENCY[explore_states]] = -1   # infeasible actions can never win
-        pi[explore_states] = scores.argmax(axis=1)      # uniform among feasible actions
+    # The policy update happens in step 3: choose_pdgrl_action() picks the action for a state
+    # the first time it is visited in the next episode.
 
     return r_k
 
