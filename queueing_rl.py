@@ -6,9 +6,6 @@ from tqdm import tqdm # Progress bar
 from concurrent.futures import ProcessPoolExecutor, as_completed # Parallel processing
 import multiprocessing as mp
 import os
-from itertools import product # for PDGRL algorithm S_tilde generation
-from openpyxl import load_workbook # excel output
-import traceback
 from datetime import datetime
 
 simulation_start_time = datetime.now()
@@ -28,13 +25,15 @@ BUFFER_SIZE_U = 100 # NOTE: if U is zero, the performance should be the same as 
 
 # Connectivity
 # NOTE: Add to simulation data txt file
-VARIABLE_CONNECTIONS = False # do we use c_i connectivity status to server given a particular queue?
+VARIABLE_CONNECTIONS = True # if False, every link is always on
+# Uptime of each link: the fraction of time slots it is ON (0.5 = on half the time).
+# The RL agent sees the on/off status before acting, unlike prob_success, which is a hidden coinflip.
+PROB_LINKED = np.array([0.9, 0.8]) # one value per queue, ignored if VARIABLE_CONNECTIONS is False
 # Note: Be careful about choosing good parameters for p_i, c_i, and lambda_i, since the rules for convergence change
 # Add extra parameters code here
 
 AVG_PROB_SUCCESS = 0.5
 NUMBER_OF_RHO_VALS = 100
-RHO_VALS = list(np.linspace(0.1,0.95, NUMBER_OF_RHO_VALS))
 
 ### Pick one
 # PREDETERMINED_PROB_SUCCESS_RET = np.ones(N_queue) * AVG_PROB_SUCCESS
@@ -46,6 +45,20 @@ PREDETERMINED_PROB_SUCCESS_RET = np.array([0.9,0.1]) # np.array([0.9, 0.6, 0.3, 
 # PREDETERMINED_LAMBDA_RET = np.random.dirichlet(np.ones(N_queue))
 RHO_EACH = np.array([0.8,0.2]) # np.array([0.60, 0.15, 0.15, 0.10]) #  # sum to 1
 PREDETERMINED_LAMBDA_RET = PREDETERMINED_PROB_SUCCESS_RET * RHO_EACH
+
+# Largest stable rho. Links that go down lower the load the server can handle: for every subset S
+# of queues, the load of S must be less than P(at least one link in S is on) = 1 - prod(1 - PROB_LINKED).
+# With every link always on, RHO_MAX is 1.
+def compute_rho_max():
+    uptime = PROB_LINKED if VARIABLE_CONNECTIONS else np.ones(N_queue)
+    share = RHO_EACH / np.sum(RHO_EACH)
+    # Only the N "most constrained first" groups can set the limit, so no need to check every subset
+    with np.errstate(divide="ignore"): # log(0) when a link is always on
+        order = np.argsort(share / np.log1p(-uptime))
+    return np.min((1 - np.cumprod(1 - uptime[order])) / np.cumsum(share[order]))
+
+RHO_MAX = compute_rho_max()
+RHO_VALS = list(np.linspace(0.1, 0.95 * RHO_MAX, NUMBER_OF_RHO_VALS))
 
 def compute_lambda_prob_success(rho):
 
@@ -60,10 +73,17 @@ def compute_lambda_prob_success(rho):
 #############################################
 # EFFICIENCY BONUS FOR STEP 6 IN EPISODE COMPUTATIONS
 # vectorized with numpy arrays instead of using a for loop...
-S_EFFICIENCY = (BUFFER_SIZE_U + 1)**N_queue
+# State index layout (must match PDGRL_state_to_index_global):
+#     index = length_index + NUM_LENGTH_STATES * link_index
+# length_index has one base (U + 1) digit per queue, link_index has one bit per queue.
+NUM_LENGTH_STATES = (BUFFER_SIZE_U + 1)**N_queue
+S_EFFICIENCY = NUM_LENGTH_STATES * (2**N_queue if VARIABLE_CONNECTIONS else 1)
 STATES_EFFICIENCY = np.arange(S_EFFICIENCY)[:, None]                          # (S, 1)
 POWERS_EFFICIENCY = (BUFFER_SIZE_U + 1) ** np.arange(N_queue)      # (N,)
-EMPTY_EFFICIENCY = ((STATES_EFFICIENCY // POWERS_EFFICIENCY) % (BUFFER_SIZE_U + 1)) == 0 # (S, N) boolean    
+# True where the action is infeasible: the queue is empty or its link is off
+EMPTY_EFFICIENCY = ((STATES_EFFICIENCY // POWERS_EFFICIENCY) % (BUFFER_SIZE_U + 1)) == 0 # (S, N) boolean
+if VARIABLE_CONNECTIONS:
+    EMPTY_EFFICIENCY |= (((STATES_EFFICIENCY // NUM_LENGTH_STATES) >> np.arange(N_queue)) & 1) == 0
 
 # Create the Queue class
 # Holds num_packets in the queue i
@@ -71,13 +91,14 @@ EMPTY_EFFICIENCY = ((STATES_EFFICIENCY // POWERS_EFFICIENCY) % (BUFFER_SIZE_U + 
 # based on the specified lambda value. 
 class Queue:
     # Specify initial number of packets in queue, how many packets the queue can hold buffer_length, and arrival of packets per unit time lambda
-    def __init__(self, initial_packets, buffer_length, lmbda, prob_success, c_weight): # technically name collision/variable shadowing
+    def __init__(self, initial_packets, buffer_length, lmbda, prob_success, c_weight, prob_linked): # technically name collision/variable shadowing
         self.num_packets = initial_packets
         self.buffer_length = buffer_length
         
         self.c_weight = c_weight
         self.lmbda = lmbda
         self.prob_success = prob_success
+        self.prob_linked = prob_linked
         self.is_linked = queue_is_initially_on
 
         self.exceeds_U = self.num_packets > self.buffer_length
@@ -99,47 +120,53 @@ class Queue:
 
         self.num_packets = self.num_packets + additional_packets
 
+        # Update queue's link status to server
+        # Must come before update_s(), since s depends on the link
+        self.update_link()
+
         self.update_U()
         self.update_s()
-
-        # Update queue's link status to server
-        self.update_link()
-        
 
     # Process one packet from the queue, should be called based on the Action (i.e. if the action is for queue 4, then queue 4 should be process'ed)
     # Must process **after** taking a step. otherwise could mess with the update_link() 
     def process(self):
+        # Don't do anything if link is off.
+        if (not self.is_linked):
+            return
+
         if (random.random() < self.prob_success): # If successful, then process. Otherwise, do nothing
             if (self.num_packets > 0):
                 self.num_packets = self.num_packets - 1
 
             self.update_U()
             self.update_s()
-        # Don't do anything if link is off.
 
     ##########################################################################
     #
     # Internal Helper Functions
     # 
     ##########################################################################
+    # s = 1 if the queue can be served right now (nonempty AND linked), otherwise 0
+    # NOTE: one bit holds both statuses, so s = 0 does not say whether the queue is empty or disconnected
     def update_s(self):
-        if (self.num_packets == 0):
-            self.s = 0
-        else:
+        if (self.num_packets > 0 and self.is_linked):
             self.s = 1
+        else:
+            self.s = 0
 
     def update_U(self):
         self.exceeds_U = self.num_packets > self.buffer_length
 
+    # Each time slot, the link is on with probability prob_linked
     def update_link(self):
-        pass
-        # self.is_linked = (random.random() < self.prob_success) 
-        # should be updated to:
-        # self.is_linked = (random.random() < self.prob_linked) # where prob_linked is C
+        if (VARIABLE_CONNECTIONS):
+            self.is_linked = (random.random() < self.prob_linked)
+        else:
+            self.is_linked = True
 
 # Create a QueueSystem class
 # Uses a list to hold all the queues
-# Also holds the queue_system_state array, array of 0s and 1s corresponding to whether the queues are full
+# Also holds the queue_system_state array, array of 0s and 1s corresponding to whether the queues can be served (nonempty and linked)
 class QueueSystem:
     # Change packets_per_queue and lmbda to lists/arrays for better generalization
     # Probably the buffer_length should be the same for all
@@ -147,6 +174,7 @@ class QueueSystem:
         self.queue_system = []
         self.queue_system_state = np.zeros(num_queues, dtype=int)
         self.queue_system_state_PDGRL = np.zeros(num_queues, dtype=int)
+        self.queue_system_links = np.zeros(num_queues, dtype=int) # 1 if the link is on, 0 if off
         
         self.sys_exceeds_U = False # just an initialization. will be updated in update_system_state
 
@@ -154,7 +182,7 @@ class QueueSystem:
             lmbda_curr = lmbda[i]
             prob_success_curr = prob_success[i]
             c_curr = c_weights[i]
-            queue_curr = Queue(packets_per_queue, buffer_length, lmbda_curr, prob_success_curr, c_curr)
+            queue_curr = Queue(packets_per_queue, buffer_length, lmbda_curr, prob_success_curr, c_curr, PROB_LINKED[i])
             self.queue_system.append(queue_curr)
 
         self.update_system_state()
@@ -206,7 +234,12 @@ class QueueSystem:
             state_index += self.queue_system_state[index] * (2**index)
         
         return int(state_index)
-        
+
+    # ONLY for PDGRL. Returns -1 if outside the truncated state space
+    # Just a wrapper, so it always agrees with PDGRL_state_to_index_global
+    def pdgrl_index(self):
+        return PDGRL_state_to_index_global(self.queue_system_state_PDGRL, self.queue_system_links)
+
     #########################################################################
     # Helper function(s)
     #########################################################################
@@ -220,6 +253,7 @@ class QueueSystem:
         for index in range(len(self.queue_system)):
             self.queue_system_state[index] = self.queue_system[index].s
             self.queue_system_state_PDGRL[index] = self.queue_system[index].num_packets
+            self.queue_system_links[index] = int(self.queue_system[index].is_linked)
 
             if (self.queue_system[index].exceeds_U):
                 self.sys_exceeds_U = True
@@ -239,13 +273,18 @@ def state_to_index_global(state):
         
     return int(state_index)
 
-# similar to state_to_index_global function, just base U instead of base 2
-# NOTE: wrong answer when exceeds_U is true !
-# Make sure only to use this function when exceeds_U is false, otherwise should be implementing LCQ
-def PDGRL_state_to_index_global(state_PDGRL):
+# similar to state_to_index_global function, just base (U + 1) instead of base 2,
+# plus one bit per queue for the link status when VARIABLE_CONNECTIONS is on
+# Returns -1 if any queue exceeds U (outside the truncated state space, so LCQ should be used)
+# NOTE: EMPTY_EFFICIENCY decodes this same layout, so change both together
+def PDGRL_state_to_index_global(state_PDGRL, link_state):
     PDGRL_index = 0
     for index in range(len(state_PDGRL)):
+        if (state_PDGRL[index] > BUFFER_SIZE_U):
+            return -1
         PDGRL_index += state_PDGRL[index] * ((BUFFER_SIZE_U + 1) ** index)
+        if (VARIABLE_CONNECTIONS):
+            PDGRL_index += link_state[index] * NUM_LENGTH_STATES * (2 ** index)
 
     return int(PDGRL_index)
 
@@ -397,15 +436,15 @@ def worker_new(i_rho):
 
 def compute_ypdgrl(lambda_current, prob_success_current):
     # This function is the setup
-    q = np.zeros([(BUFFER_SIZE_U + 1)**N_queue, N_queue])
+    q = np.zeros([S_EFFICIENCY, N_queue])
     q[EMPTY_EFFICIENCY] = np.inf
-    n = np.zeros([(BUFFER_SIZE_U + 1)**N_queue, N_queue])
-    pi = np.zeros([(BUFFER_SIZE_U + 1)**N_queue])
+    n = np.zeros([S_EFFICIENCY, N_queue])
+    pi = np.zeros([S_EFFICIENCY])
 
     # Changing K time slot iterations count proportional to sqrt episode k 
     K_time_slots_max = KMAX # ALT ######int(K_time_slots*(np.sqrt(num_episodes)+1))
 
-    S_k = np.zeros([K_time_slots_max, N_queue], dtype=int)
+    S_k = np.zeros(K_time_slots_max, dtype=int) # state indices, from pdgrl_index()
     A_k = np.zeros(K_time_slots_max, dtype=int)
     r_k = np.zeros(K_time_slots_max, dtype=int)
 
@@ -441,26 +480,21 @@ def compute_episode_pdgrl_algo(q_sys, q, n, pi, S_k, A_k, r_k, episode_number):
         q_sys.step_all(time_slot_length)
 
         # 2. See what the state is after arrivals
-        S_k[k] = q_sys.queue_system_state_PDGRL # maybe just store PDGRL_state_to_index_global(q_sys.queue_system_state_PDGRL)
-                                                # test out this potential optimization if running out of RAM
-                                                # would save a little bit of space, but I doubt it would be substantial
+        S_k[k] = q_sys.pdgrl_index() # -1 if outside the state space
 
         # 3. CHOOSE and ACT (Process)
-        # if outside state space, i.e. exceeds U, take LCQ action
-        if (q_sys.sys_exceeds_U):
+        # if outside state space, i.e. exceeds U, take LCQ action (longest CONNECTED queue)
+        if (S_k[k] == -1):
             # # maxweight action (dont do this, just for the counterexample)
             # A_k[k] = max(range(len(q_sys.queue_system)), key=lambda i: (q_sys.queue_system[i].num_packets*q_sys.queue_system[i].prob_success))
 
-
-            longest_queue_index = 0
-            for index in range(len(q_sys.queue_system)): # looks at index 0 more than once, but this really doesn't matter that much
-                if (q_sys.queue_system[index].num_packets > q_sys.queue_system[longest_queue_index].num_packets):
-                    longest_queue_index = index
-            
-            A_k[k] = longest_queue_index
+            connected = np.flatnonzero(q_sys.queue_system_links)
+            if (connected.size > 0):
+                A_k[k] = connected[np.argmax(q_sys.queue_system_state_PDGRL[connected])]
+            else:
+                A_k[k] = 0 # every link is off, so no action does anything
         else:
-            A_k[k] = pi[PDGRL_state_to_index_global(S_k[k])]
-        ######A_k[k] = pi[q_sys.state_to_index()] # for 2^N not U^N algo
+            A_k[k] = pi[S_k[k]]
         q_sys.process_queue(A_k[k])
         # 4. RECORD REWARD (The penalty for the resulting backlog)
         # This should be the packets remaining AFTER you tried to serve them
@@ -474,15 +508,9 @@ def compute_episode_pdgrl_algo(q_sys, q, n, pi, S_k, A_k, r_k, episode_number):
     ####################################
     # Optmized for better memory effficiency
     # Previous steps 4&5 blew up memory at 100,000 = K and episodes = 100
-    visited_pairs = []
-    for k in range(curr_K_time_slots):
-        if (PDGRL_state_to_index_global(S_k[k]) <= ((BUFFER_SIZE_U + 1)**N_queue - 1)):# Max number with N-queue number of "bits" that are base U instead of base 2
-            visited_pairs.append((PDGRL_state_to_index_global(S_k[k]), A_k[k]))
-        else:
-            visited_pairs.append((-1,-1)) # tells us that, at this timeslot k, there was not a valid visited pair within the state space (i.e. LCQ was used)
-            #NOTE: We should make sure there is a visited pair for each index k, for the rest of the STEP 5 code to work.
-
-    #visited_pairs = [(PDGRL_state_to_index_global(S_k[k]), A_k[k]) for k in range(curr_K_time_slots)]
+    # (-1, -1) means that, at this timeslot k, there was not a valid visited pair within the state space (i.e. LCQ was used)
+    # NOTE: We should make sure there is a visited pair for each index k, for the rest of the STEP 5 code to work.
+    visited_pairs = [(S_k[k], A_k[k]) if S_k[k] >= 0 else (-1, -1) for k in range(curr_K_time_slots)]
 
     # -----------------------
     # PASS 1: compute returns
@@ -509,9 +537,7 @@ def compute_episode_pdgrl_algo(q_sys, q, n, pi, S_k, A_k, r_k, episode_number):
         if (state, action) not in seen:
             n[state,action] += 1
 
-            #is_nonempty = ((state >> action) & 1) == 1 # only worked with base 2, since it's a bit shift
-            # Do a "bit shift", really a floor division then modulo, in base U instead of base 2
-            is_nonempty = ( (state // (BUFFER_SIZE_U + 1)**action) % (BUFFER_SIZE_U + 1)) != 0 
+            is_nonempty = not EMPTY_EFFICIENCY[state, action] # nonempty and linked
             if(is_nonempty):
                 q[state, action] = ((n[state, action])*(q[state, action]) + G[k]) / (n[state, action] + 1)
 
@@ -607,6 +633,10 @@ def main(algo):
         file.write(f"num_workers = {num_workers}\n")
         file.write(f"epsilon = {epsilon}\n")
         file.write(f"queue_is_initially_on = {queue_is_initially_on}\n")
+
+        file.write(f"VARIABLE_CONNECTIONS = {VARIABLE_CONNECTIONS}\n")
+        file.write(f"PROB_LINKED = {PROB_LINKED}\n")
+        file.write(f"RHO_MAX = {RHO_MAX}\n")
 
         file.write(f"AVG_PROB_SUCCESS = {AVG_PROB_SUCCESS}\n")
         file.write(f"NUMBER_OF_RHO_VALS = {NUMBER_OF_RHO_VALS}\n")

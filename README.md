@@ -12,10 +12,11 @@ This project studies a reinforcement learning (RL) scheduler for a single server
 
 - **N queues** share one server. In each time slot, packets arrive at queue *i* according to a Poisson process with rate λ<sub>i</sub>.
 - The server picks **one queue to serve** per slot. Service succeeds with probability p<sub>i</sub> (an erasure channel), removing one packet.
+- **Links can go down.** In each slot, queue *i*'s link to the server is on with probability c<sub>i</sub> (its uptime), independently of everything else. A queue can't be served while its link is off, but packets still arrive. The scheduler sees which links are on before it acts, while the outcome of a service attempt (p<sub>i</sub>) is hidden until after. Set `VARIABLE_CONNECTIONS = False` to keep every link on.
 - **Cost:** the total number of packets left in the system after each slot. By Little's Law, minimizing average backlog also minimizes average delay.
 - **Utilization ρ** sets how heavily the system is loaded. ρ close to 1 is the heavy-traffic regime.
 
-For this setup the optimal policy is known (the cμ rule [2]), so it gives a ground truth for checking whether a learned policy is optimal.
+With every link always on, the optimal policy is known (the cμ rule [2]), so it gives a ground truth for checking whether a learned policy is optimal.
 
 ## Algorithms
 
@@ -24,13 +25,20 @@ For this setup the optimal policy is known (the cμ rule [2]), so it gives a gro
 | **PDGRL** [1] | Length of each queue, truncated at buffer size U (falls back to Longest Connected Queue outside it) | (U+1)<sup>N</sup> | 1,002,001 states | ≈ 1.0 × 10<sup>12</sup> states |
 | **Proposed** | Whether each queue is empty or non-empty | 2<sup>N</sup> | 4 states | 16 states |
 
+### State with variable connections
+
+The table above is for links that are always on. With `VARIABLE_CONNECTIONS = True`:
+
+- **PDGRL** also sees one on/off bit per link, so its Q-table grows to (2(U+1))<sup>N</sup> states.
+- **Proposed** stays at 2<sup>N</sup> states. The non-empty and connected statuses are truncated into a single bit per queue: 1 means the queue is non-empty **and** connected, and 0 means it is empty **or** disconnected. The agent can't tell which of the two caused a 0.
+
 ### Implementation note
 
 The PDGRL algorithm in [1] is *model-based*. It counts observed transitions to estimate P̂(s′ | s, a), solves the estimated MDP with value iteration, and decides once per episode (with probability ε<sub>k</sub>) whether to explore.
 
 This code keeps PDGRL's structure: the truncated state space with buffer size U, the Longest Connected Queue fallback outside it, and exploration that decays as 1/√k. But it learns the Q-table *model-free*, with **first-visit Monte Carlo control**. After each episode it averages the observed discounted returns (γ = 0.95) into Q(s, a), then updates an ε-greedy policy for each state, with ε<sub>k</sub> = ε<sub>0</sub> / (√k + 1). The proposed algorithm and the PDGRL baseline use the **same** learning loop and differ only in the state space, so the comparison isolates the effect of the state representation.
 
-Why the proposed state works here: the cμ rule serves the non-empty queue with the highest service rate. That decision depends only on *which* queues are non-empty, so the optimal policy is representable with 2<sup>N</sup> states. With random connectivity (future work), the optimal action may depend on queue lengths, and that is exactly what the next experiments will test.
+Why the proposed state works here: the cμ rule serves the non-empty queue with the highest service rate. That decision depends only on *which* queues are non-empty, so the optimal policy is representable with 2<sup>N</sup> states. With random connectivity, the optimal action may depend on queue lengths, and that is what the experiments on this branch will test.
 
 ## Simulation defaults
 
@@ -41,16 +49,22 @@ These are the values set at the top of `queueing_rl.py`:
 | Number of queues `N_queue` | 2 |
 | Service success probabilities | p = [0.9, 0.1] |
 | Load split across queues `RHO_EACH` | [0.8, 0.2] |
-| Utilization sweep `RHO_VALS` | 100 values from 0.10 to 0.95 |
+| Random link connectivity `VARIABLE_CONNECTIONS` | True |
+| Link uptimes `PROB_LINKED` | c = [0.9, 0.8] |
+| Utilization sweep `RHO_VALS` | 100 values from 0.10 to 0.95 × `RHO_MAX` |
 | Training episodes `num_episodes` | 20,000 |
 | Time slots per training episode `K_time_slots` | 1,000 |
 | Time slots in the final (averaging) episode `KMAX` | 1,000,000 |
 | Buffer size `BUFFER_SIZE_U` (PDGRL only) | 100 by default; the poster's results use U = 1 and U = 1000 |
 | Discount factor `gamma` | 0.95 |
 
+`RHO_MAX` is the largest stable utilization. Links that go down reduce the load the server can handle: for every subset S of queues, Σρ<sub>i</sub> over S must stay below 1 − Π(1 − c<sub>i</sub>). It is 0.98 for the defaults above, and 1 when every link is always on.
+
 Each ρ value is independent, so the sweep runs in parallel with `concurrent.futures.ProcessPoolExecutor`, one ρ per CPU core.
 
 ## Results
+
+These results are for links that are always on.
 
 <!-- TODO: add the final comparison figure from the current poster, e.g. results/two_queue_comparison.png, and uncomment:
 ![Average backlog vs. utilization for the proposed algorithm, PDGRL, the cμ rule, and LCQ](results/two_queue_comparison.png)
