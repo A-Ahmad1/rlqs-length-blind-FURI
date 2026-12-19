@@ -1,3 +1,7 @@
+# Continuation Branch
+
+This branch is a WIP built off main. It goes beyond what was presented at Fulton Forge, and may or may not be completed.
+
 # Reinforcement Learning for Queue Scheduling with a Reduced State Space
 
 Undergraduate research under the Fulton Undergraduate Research Initiative (FURI) at Arizona State University, mentored by Dr. Ahmed Ewaisha.
