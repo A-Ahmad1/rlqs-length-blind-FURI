@@ -77,12 +77,18 @@ pip install -r requirements.txt
 
 ### Choosing an algorithm
 
-The script contains both algorithms, and only one runs at a time. Right now the **PDGRL** section is active and the **New algo** section is commented out. To run the proposed algorithm, comment out the PDGRL block (from `compute_ypdgrl` through its `if __name__ == "__main__":`) and uncomment the New algo block.
+The script contains both algorithms, and each run uses one of them. Choose it with a flag (exactly one is required):
+
+| Flag | Algorithm |
+|---|---|
+| `--new` | The proposed algorithm |
+| `--pdgrl` | The PDGRL baseline |
 
 ### Running locally
 
 ```bash
-python3 queueing_rl.py
+python3 queueing_rl.py --new
+python3 queueing_rl.py --pdgrl
 ```
 
 The full defaults take a long time on a laptop. For a quick test, lower `num_episodes`, `KMAX` and `NUMBER_OF_RHO_VALS`.
@@ -100,10 +106,16 @@ The full defaults take a long time on a laptop. For a quick test, lower `num_epi
 module load mamba/latest
 source activate RL_queueing_env
 
-python3 queueing_rl.py
+# Pass the algorithm when submitting: sbatch sol_script.sh --new (or --pdgrl)
+python3 queueing_rl.py "$@"
 ```
 
-Submit it with `sbatch sol_script.sh`.
+Submit it with the flag for the algorithm you want:
+
+```bash
+sbatch sol_script.sh --new
+sbatch sol_script.sh --pdgrl
+```
 
 NOTE: You will need a mamba environment that you name RL_queueing_env containing all the necessary python packages for the queueing_rl.py script. See this page on how to make a mamba environment on ASU Sol: [https://docs.rc.asu.edu/mamba](https://docs.rc.asu.edu/mamba)
 

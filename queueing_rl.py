@@ -1,3 +1,4 @@
+import argparse
 import numpy as np
 import random
 import pandas as pd
@@ -252,8 +253,9 @@ def PDGRL_state_to_index_global(state_PDGRL):
 #
 # Algorithms
 #
-# NOTE: COMMENT OUT AN ALGORITHM, RUN ONLY ONE AT A TIME AND STORE DATA
-#       FOR LATER ANALYSIS
+# NOTE: PICK AN ALGORITHM FROM THE COMMAND LINE, ONE PER RUN:
+#       python3 queueing_rl.py --new
+#       python3 queueing_rl.py --pdgrl
 #
 #########################################################################
 
@@ -261,206 +263,132 @@ def PDGRL_state_to_index_global(state_PDGRL):
 # New algo
 ##########################################################################
 
-# def compute_ynew(lambda_current, prob_success_current):
-#     q = np.zeros([2**N_queue, N_queue])
-#     n = np.zeros([2**N_queue, N_queue])
-#     pi = np.zeros([2**N_queue])
+def compute_ynew(lambda_current, prob_success_current):
+    q = np.zeros([2**N_queue, N_queue])
+    n = np.zeros([2**N_queue, N_queue])
+    pi = np.zeros([2**N_queue])
 
-#     # Changing K time slot iterations count proportional to sqrt episode k 
-#     K_time_slots_max = KMAX # ALT ######int(K_time_slots*(np.sqrt(num_episodes)+1))
+    # Changing K time slot iterations count proportional to sqrt episode k
+    K_time_slots_max = KMAX # ALT ######int(K_time_slots*(np.sqrt(num_episodes)+1))
 
-#     S_k = np.zeros([K_time_slots_max, N_queue], dtype=int)
-#     A_k = np.zeros(K_time_slots_max, dtype=int)
-#     r_k = np.zeros(K_time_slots_max, dtype=int)
+    S_k = np.zeros([K_time_slots_max, N_queue], dtype=int)
+    A_k = np.zeros(K_time_slots_max, dtype=int)
+    r_k = np.zeros(K_time_slots_max, dtype=int)
 
-#     final_rk = np.zeros(K_time_slots_max, dtype=int)
+    final_rk = np.zeros(K_time_slots_max, dtype=int)
 
-#     # NOTE: Faster to just make a q_sys and reset it to 0 each time, rather than re-instantiate it over>
-#     q_sys = QueueSystem(N_queue, initial_packets, BUFFER_SIZE_U, lambda_current, prob_success_current, C_WEIGHTS) # initial_packets = 0 ->
+    # NOTE: Faster to just make a q_sys and reset it to 0 each time, rather than re-instantiate it over>
+    q_sys = QueueSystem(N_queue, initial_packets, BUFFER_SIZE_U, lambda_current, prob_success_current, C_WEIGHTS) # initial_packets = 0 ->
 
-#     for episode_number in tqdm(range(num_episodes)):
-#         final_rk = compute_episode_new_algo(q_sys, q, n, pi, S_k, A_k, r_k, episode_number)
+    for episode_number in tqdm(range(num_episodes)):
+        final_rk = compute_episode_new_algo(q_sys, q, n, pi, S_k, A_k, r_k, episode_number)
 
-#     ynew = np.average(final_rk)
-#     # print("cost, q, table:")
-#     # print(q)
-#     # print("lambda_vals:", lambda_current, "p = mu vals:", prob_success_current)
-#     return ynew
+    ynew = np.average(final_rk)
+    # print("cost, q, table:")
+    # print(q)
+    # print("lambda_vals:", lambda_current, "p = mu vals:", prob_success_current)
+    return ynew
 
-# def compute_episode_new_algo(q_sys, q, n, pi, S_k, A_k, r_k, episode_number):
-#     q_sys.reset_system()
+def compute_episode_new_algo(q_sys, q, n, pi, S_k, A_k, r_k, episode_number):
+    q_sys.reset_system()
 
-#     #### ALT #####
-#     if (episode_number == num_episodes-1):
-#         curr_K_time_slots = KMAX # Maybe a bad idea to use KMAX instead of K_time_slots_max? probably doesn't matter 
-#     else:
-#         curr_K_time_slots = K_time_slots 
-    
-#     ####################################
-#     # Step 3
-#     ####################################
+    #### ALT #####
+    if (episode_number == num_episodes-1):
+        curr_K_time_slots = KMAX # Maybe a bad idea to use KMAX instead of K_time_slots_max? probably doesn't matter
+    else:
+        curr_K_time_slots = K_time_slots
 
-#     for k in range(curr_K_time_slots):
+    ####################################
+    # Step 3
+    ####################################
 
-#         # 1. ARRIVALS happen first
-#         q_sys.step_all(time_slot_length)
+    for k in range(curr_K_time_slots):
 
-#         # 2. See what the state is after arrivals
-#         S_k[k] = q_sys.queue_system_state
+        # 1. ARRIVALS happen first
+        q_sys.step_all(time_slot_length)
 
-#         # 3. CHOOSE and ACT (Process)
-#         A_k[k] = pi[q_sys.state_to_index()]
-#         q_sys.process_queue(A_k[k])
-#         # 4. RECORD REWARD (The penalty for the resulting backlog)
-#         # This should be the packets remaining AFTER you tried to serve them
-#         r_k[k] = 0
-#         for queue in q_sys.queue_system:
-#             r_k[k] += queue.num_packets
+        # 2. See what the state is after arrivals
+        S_k[k] = q_sys.queue_system_state
+
+        # 3. CHOOSE and ACT (Process)
+        A_k[k] = pi[q_sys.state_to_index()]
+        q_sys.process_queue(A_k[k])
+        # 4. RECORD REWARD (The penalty for the resulting backlog)
+        # This should be the packets remaining AFTER you tried to serve them
+        r_k[k] = 0
+        for queue in q_sys.queue_system:
+            r_k[k] += queue.num_packets
 
 
-#     ####################################
-#     # Step 4 & 5
-#     ####################################
-#     # Optmized for better memory effficiency
-#     # Previous steps 4&5 blew up memory at 100,000 = K and episodes = 100
+    ####################################
+    # Step 4 & 5
+    ####################################
+    # Optmized for better memory effficiency
+    # Previous steps 4&5 blew up memory at 100,000 = K and episodes = 100
 
-#     visited_pairs = [(state_to_index_global(S_k[k]), A_k[k]) for k in range(curr_K_time_slots)]
+    visited_pairs = [(state_to_index_global(S_k[k]), A_k[k]) for k in range(curr_K_time_slots)]
 
-#     # -----------------------
-#     # PASS 1: compute returns
-#     # -----------------------
-#     G = np.zeros(curr_K_time_slots)
-#     G_t = 0
+    # -----------------------
+    # PASS 1: compute returns
+    # -----------------------
+    G = np.zeros(curr_K_time_slots)
+    G_t = 0
 
-#     for k in reversed(range(curr_K_time_slots)):
-#         G_t = r_k[k] + gamma * G_t
-#         G[k] = G_t
+    for k in reversed(range(curr_K_time_slots)):
+        G_t = r_k[k] + gamma * G_t
+        G[k] = G_t
 
-#     # -----------------------
-#     # PASS 2: first-visit updates
-#     # -----------------------
-#     seen = set()
+    # -----------------------
+    # PASS 2: first-visit updates
+    # -----------------------
+    seen = set()
 
-#     # Update Time_slot_length with episode number
-#     # Place more emphasis on learning from later episodes, as compared to equally among all episodes.
-#     # Note: this may or may not mean "stronger influence from later episodes"
-#     #       it mostly just means we arent wasting time_slots on stupid decisions at the start of the episodes run
-#     for k in range(curr_K_time_slots):
-#         state, action = visited_pairs[k]
+    # Update Time_slot_length with episode number
+    # Place more emphasis on learning from later episodes, as compared to equally among all episodes.
+    # Note: this may or may not mean "stronger influence from later episodes"
+    #       it mostly just means we arent wasting time_slots on stupid decisions at the start of the episodes run
+    for k in range(curr_K_time_slots):
+        state, action = visited_pairs[k]
 
-#         if (state, action) not in seen:
-#             n[state,action] += 1
+        if (state, action) not in seen:
+            n[state,action] += 1
 
-#             is_nonempty = ((state >> action) & 1) == 1
-#             if(is_nonempty):
-#                 q[state, action] = ((n[state, action])*(q[state, action]) + G[k]) / (n[state, action] + 1)
+            is_nonempty = ((state >> action) & 1) == 1
+            if(is_nonempty):
+                q[state, action] = ((n[state, action])*(q[state, action]) + G[k]) / (n[state, action] + 1)
 
-#             else:
-#                 q[state, action] = np.inf
+            else:
+                q[state, action] = np.inf
 
-#             seen.add((state, action))
-    
-#     ####################################
-#     # Step 6
-#     ####################################
-#     for state in range(2**N_queue):
-#         # EXPLORE
-#         if np.random.rand() < epsilon/(np.sqrt(episode_number)+1): # eps_0 / (sqrt(K) + 1)
-#             valid_actions = np.where(q[state] != np.inf)[0]
-#             if len(valid_actions) > 0:
-#                 pi[state] = np.random.choice(valid_actions)
-#             else:
-#                 pi[state] = 0 # Default for state 000
-#         # EXPLOIT
-#         else:
-#             pi[state] = np.argmin(q[state])
+            seen.add((state, action))
 
-#     return r_k
+    ####################################
+    # Step 6
+    ####################################
+    for state in range(2**N_queue):
+        # EXPLORE
+        if np.random.rand() < epsilon/(np.sqrt(episode_number)+1): # eps_0 / (sqrt(K) + 1)
+            valid_actions = np.where(q[state] != np.inf)[0]
+            if len(valid_actions) > 0:
+                pi[state] = np.random.choice(valid_actions)
+            else:
+                pi[state] = 0 # Default for state 000
+        # EXPLOIT
+        else:
+            pi[state] = np.argmin(q[state])
 
-# def worker_new(i_rho):
-#     i, rho = i_rho
+    return r_k
 
-#     # compute lambda from rho
-#     lambda_current, prob_success_current = compute_lambda_prob_success(rho)
+def worker_new(i_rho):
+    i, rho = i_rho
 
-#     # run full simulation
-#     y = compute_ynew(lambda_current, prob_success_current)
+    # compute lambda from rho
+    lambda_current, prob_success_current = compute_lambda_prob_success(rho)
 
-#     return i, y
+    # run full simulation
+    y = compute_ynew(lambda_current, prob_success_current)
 
-# def main():
-#     with open(f"simulation_data_{simulation_start_time}.txt", "w") as file:
-#         file.write(f"Simulation Data for New Algorithm {simulation_start_time}\n\n")
-#         file.write("----------------------------------------------------------------------------\n\n")
-#         file.write(f"num_episodes = {num_episodes}\n")
-#         file.write(f"N_queue = {N_queue}\n")
-#         file.write(f"K_time_slots = {K_time_slots}\n")
-#         file.write(f"BUFFER_SIZE_U = {BUFFER_SIZE_U}\n")
-#         file.write(f"C_WEIGHTS = {C_WEIGHTS}\n")
-#         file.write(f"gamma = {gamma}\n")
-#         file.write(f"initial_packets = {initial_packets}\n")
-#         file.write(f"time_slot_length = {time_slot_length}\n")
-#         file.write(f"num_workers = {num_workers}\n")
-#         file.write(f"epsilon = {epsilon}\n")
-#         file.write(f"queue_is_initially_on = {queue_is_initially_on}\n")
-
-#         file.write(f"AVG_PROB_SUCCESS = {AVG_PROB_SUCCESS}\n")
-#         file.write(f"NUMBER_OF_RHO_VALS = {NUMBER_OF_RHO_VALS}\n")
-#         file.write(f"RHO_VALS = {[f'{x:.3f}' for x in RHO_VALS]}\n")
-
-#         file.write(f"PREDETERMINED_PROB_SUCCESS_RET = {PREDETERMINED_PROB_SUCCESS_RET} \n")
-
-#         file.write(f"RHO_EACH = {RHO_EACH}\n")
-#         file.write(f"PREDETERMINED_LAMBDA_RET = {PREDETERMINED_LAMBDA_RET}\n")
-
-#         file.write("def compute_lambda_prob_success(rho):\n")
-
-#         file.write("    prob_success_ret = PREDETERMINED_PROB_SUCCESS_RET\n")
-
-#         file.write("    lmbda_ret = PREDETERMINED_LAMBDA_RET * rho / np.sum(RHO_EACH)\n")
-
-#         file.write("    return [lmbda_ret, prob_success_ret]\n")
-
-#     # rho = sum lambda
-#     x_axis = RHO_VALS
-
-#     # average of total queue packets (rk) for the latest episode
-#     y_new = np.zeros(len(x_axis))
-
-#     with ProcessPoolExecutor(max_workers=num_workers) as executor:
-
-#         futures = []
-
-#         for i, rho in enumerate(x_axis):
-
-#             # submit job (DO NOT wait here)
-#             futures.append(executor.submit(worker_new, (i, rho)))
-
-#         # now collect results as they finish
-#         for f in tqdm(as_completed(futures), total=len(futures)):
-
-#             i, y = f.result()
-#             y_new[i] = y
-#             np.savez(f"checkpoint_{simulation_start_time}.npz", rho=x_axis, y_new=y_new, prob_success_array=PREDETERMINED_PROB_SUCCESS_RET, lmbda_array=PREDETERMINED_LAMBDA_RET, index=i)
-
-#     np.savez(f'NEW_{simulation_start_time}.npz', rho=x_axis, y_new=y_new, prob_success_array=PREDETERMINED_PROB_SUCCESS_RET, lmbda_array=PREDETERMINED_LAMBDA_RET)
-
-#     df = pd.DataFrame({
-#         'rho': x_axis,
-#         'avg tot packets (NEW algo)': y_new,
-#     })
-
-#     with pd.ExcelWriter(f"NEW_{simulation_start_time}.xlsx", engine='openpyxl') as writer:
-#         df.to_excel(writer, sheet_name='Sheet1', index=False)
-#         sheet = writer.sheets['Sheet1']
-#         sheet['C1'] = "p_array"  # write directly to C1
-#         sheet['C2'] = str(PREDETERMINED_PROB_SUCCESS_RET)
-#         sheet['D1'] = "lambda_array"
-#         sheet['D2'] = str(PREDETERMINED_LAMBDA_RET)
-
-# if __name__ == "__main__":
-#     mp.set_start_method("spawn", force=True)
-#     main()
+    return i, y
 
 
 ##########################################################################
@@ -651,9 +579,22 @@ def worker_pdgrl(i_rho):
 
     return i, y
 
-def main():
+##########################################################################
+# Run the chosen algorithm
+##########################################################################
+
+# name -> (worker function, key for the y values in the .npz files)
+ALGORITHMS = {
+    "new": (worker_new, "y_new"),
+    "pdgrl": (worker_pdgrl, "y_pdgrl"),
+}
+
+def main(algo):
+    worker, y_key = ALGORITHMS[algo]
+    label = algo.upper() # "NEW" or "PDGRL", used in output file names
+
     with open(f"simulation_data_{simulation_start_time}.txt", "w") as file:
-        file.write(f"Simulation Data for PDGRL Algorithm {simulation_start_time}\n\n")
+        file.write(f"Simulation Data for {label} Algorithm {simulation_start_time}\n\n")
         file.write("----------------------------------------------------------------------------\n\n")
         file.write(f"num_episodes = {num_episodes}\n")
         file.write(f"N_queue = {N_queue}\n")
@@ -688,7 +629,7 @@ def main():
     x_axis = RHO_VALS
 
     # average of total queue packets (rk) for the latest episode
-    y_pdgrl = np.zeros(len(x_axis))
+    y_vals = np.zeros(len(x_axis))
 
     with ProcessPoolExecutor(max_workers=num_workers) as executor:
 
@@ -697,23 +638,23 @@ def main():
         for i, rho in enumerate(x_axis):
 
             # submit job (DO NOT wait here)
-            futures.append(executor.submit(worker_pdgrl, (i, rho)))
+            futures.append(executor.submit(worker, (i, rho)))
 
         # now collect results as they finish
         for f in tqdm(as_completed(futures), total=len(futures)):
 
             i, y = f.result()
-            y_pdgrl[i] = y
-            np.savez(f"checkpoint_{simulation_start_time}.npz", rho=x_axis, y_pdgrl=y_pdgrl, prob_success_array=PREDETERMINED_PROB_SUCCESS_RET, lmbda_array=PREDETERMINED_LAMBDA_RET, index=i)
+            y_vals[i] = y
+            np.savez(f"checkpoint_{simulation_start_time}.npz", rho=x_axis, **{y_key: y_vals},prob_success_array=PREDETERMINED_PROB_SUCCESS_RET, lmbda_array=PREDETERMINED_LAMBDA_RET, index=i)
 
-    np.savez(f'PDGRL_{simulation_start_time}.npz', rho=x_axis, y_pdgrl=y_pdgrl, prob_success_array=PREDETERMINED_PROB_SUCCESS_RET, lmbda_array=PREDETERMINED_LAMBDA_RET)
+    np.savez(f'{label}_{simulation_start_time}.npz', rho=x_axis, **{y_key: y_vals},prob_success_array=PREDETERMINED_PROB_SUCCESS_RET, lmbda_array=PREDETERMINED_LAMBDA_RET)
 
     df = pd.DataFrame({
         'rho': x_axis,
-        'avg tot packets (PDGRL algo)': y_pdgrl,
+        f'avg tot packets ({label} algo)': y_vals,
     })
 
-    with pd.ExcelWriter(f"PDGRL_{simulation_start_time}.xlsx", engine='openpyxl') as writer:
+    with pd.ExcelWriter(f"{label}_{simulation_start_time}.xlsx", engine='openpyxl') as writer:
         df.to_excel(writer, sheet_name='Sheet1', index=False)
         sheet = writer.sheets['Sheet1']
         sheet['C1'] = "p_array"  # write directly to C1
@@ -722,6 +663,12 @@ def main():
         sheet['D2'] = str(PREDETERMINED_LAMBDA_RET)
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Queueing RL simulation")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--new", dest="algo", action="store_const", const="new", help="run the new algorithm")
+    group.add_argument("--pdgrl", dest="algo", action="store_const", const="pdgrl", help="run the PDGRL algorithm")
+    args = parser.parse_args()
+
     mp.set_start_method("spawn", force=True)
-    main()
+    main(args.algo)
 

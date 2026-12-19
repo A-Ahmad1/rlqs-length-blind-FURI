@@ -7,4 +7,5 @@ module load mamba/latest
 
 source activate RL_queueing_env
 
-python3 queueing_rl.py
+# Pass the algorithm when submitting: sbatch sol_script.sh --new (or --pdgrl)
+python3 queueing_rl.py "$@"
