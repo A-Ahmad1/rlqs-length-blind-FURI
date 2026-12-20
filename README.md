@@ -117,6 +117,17 @@ python3 queueing_rl.py --pdgrl
 
 With the defaults, a full sweep of one algorithm takes about 25 seconds on a 12-core machine. For a quicker test, lower `num_episodes`, `KMAX` and `NUMBER_OF_RHO_VALS`.
 
+### Running many seeds
+
+`local_sim.sh` runs both algorithms for 20 seeds (1049, 1050, ...), one run after another. Change the number of seeds with `--num_runs`:
+
+```bash
+./local_sim.sh
+./local_sim.sh --num_runs=5
+```
+
+All the runs go in one new folder, `local_sim_<time>/`, along with a copy of the `queueing_rl.py` that produced them. With the defaults, 20 seeds take about 16 minutes on a 12-core machine.
+
 ### Running on an HPC cluster (Slurm)
 
 `sol_script.sh` is the job script used on ASU's Sol supercomputer. It requests 100 CPU cores, one for each ρ value, so the whole sweep runs in parallel:
