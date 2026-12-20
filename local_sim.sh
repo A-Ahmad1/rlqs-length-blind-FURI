@@ -34,6 +34,7 @@ OUTPUT_FOLDER="local_sim_$(date +%Y-%m-%d_%H-%M-%S)"
 mkdir "$OUTPUT_FOLDER"
 
 # Run a copy, so editing queueing_rl.py during the simulation can't change the remaining runs
+# Note: also keeps a copy of queueing_rl.py so you have a saved code state for the simulation.
 cp queueing_rl.py "$OUTPUT_FOLDER/"
 cd "$OUTPUT_FOLDER"
 
