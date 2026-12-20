@@ -51,7 +51,7 @@ These are the values set at the top of `queueing_rl.py`:
 | Load split across queues `RHO_EACH` | [0.8, 0.2] |
 | Random link connectivity `VARIABLE_CONNECTIONS` | False |
 | Link uptimes `PROB_LINKED` (only used if `VARIABLE_CONNECTIONS` is True) | c = [0.9, 0.8] |
-| Utilization sweep `RHO_VALS` | 100 values from 0.10 to 0.85 × `RHO_MAX` (set by `MAX_LOAD`) |
+| Utilization sweep `RHO_VALS` | 100 values from 0.10 to `RHO_MAX` |
 | Training episodes `num_episodes` | 20,000 |
 | Time slots per training episode `K_time_slots` | 1,000 |
 | Time slots in the final (averaging) episode `KMAX` | 1,000,000 |
@@ -63,6 +63,8 @@ These are the values set at the top of `queueing_rl.py`:
 Each ρ value is independent, so the sweep runs in parallel with `concurrent.futures.ProcessPoolExecutor`, one ρ per CPU core.
 
 ## Results
+
+The baseline results from this branch, comparing the cμ rule, PDGRL and the proposed algorithm, are in [RESULTS.md](RESULTS.md). The rest of this section is about the earlier poster results.
 
 These results are for links that are always on.
 
@@ -131,7 +133,7 @@ All the runs go in one new folder, `local_sim_<time>/`, along with a copy of the
 
 ### Plotting the results
 
-`analysis.ipynb` plots the average total packets against ρ for every algorithm, averaged over the seeds of a `local_sim.sh` run. It also plots how far each learned policy is from the cμ rule. By default it uses the newest `local_sim_<time>/` folder and shows 95% confidence intervals as error bars. Set `SIM_FOLDER` and `ERROR_BARS` in the first code cell to change that. The plots and a table of the values are saved in the simulation folder.
+`analysis.ipynb` plots the average total packets against ρ for every algorithm, averaged over the seeds of a `local_sim.sh` run. It also plots how far each learned policy is from the cμ rule. By default it uses the newest `local_sim_<time>/` folder and shows 95% confidence intervals as error bars. It only plots ρ up to 0.9. Set `SIM_FOLDER`, `ERROR_BARS` and `MAX_RHO` in the first code cell to change that (`MAX_RHO = None` plots the whole sweep). The plots and a table of the values are saved in the simulation folder.
 
 ### Running on an HPC cluster (Slurm)
 
