@@ -22,9 +22,9 @@ ERROR_BAR_NAMES = {"ci95": "95% confidence interval", "sd": "± 1 standard devia
 ##########################################################################
 # Loading the runs
 
-# The "name = value" lines of a simulation_data file
+# The "name = value" lines of a simulation_params file
 def read_parameters(run_folder):
-    text = next(run_folder.glob("simulation_data_*.txt")).read_text()
+    text = (run_folder / "simulation_params.txt").read_text()
     text = text.split("def compute_lambda_prob_success")[0]
     return dict(line.split(" = ", 1) for line in text.splitlines() if " = " in line)
 
@@ -36,8 +36,8 @@ def load_runs(sim_folder):
     for algo in STYLE:
         backlog, seeds = [], set()
         for run_folder in sorted(sim_folder.glob(f"{algo.upper()}_simulation_*")):
-            result = next(run_folder.glob(f"{algo.upper()}_*.npz"), None)
-            if result is None:
+            result = run_folder / "packets_vs_rho.csv" # only written when the run finishes
+            if not result.exists():
                 print("Skipping unfinished run:", run_folder.name)
                 continue
 
@@ -51,9 +51,9 @@ def load_runs(sim_folder):
                 raise SystemExit(f"Two {algo} runs have the same seed ({seed}), so they are not independent")
             seeds.add(seed)
 
-            with np.load(result) as data:
-                rho = data["rho"]
-                backlog.append(data[f"y_{algo}"])
+            data = pd.read_csv(result)
+            rho = data["rho"].to_numpy()
+            backlog.append(data["avg_total_packets"].to_numpy())
         if backlog:
             runs[algo] = np.array(backlog)
 

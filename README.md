@@ -130,7 +130,7 @@ python3 queueing_rl.py --softmax --system_params=params/system/unequal_loads.yam
 ./local_sim.sh --system_params=params/system/unequal_loads.yaml --learning_params=params/learning/small_tau.yaml
 ```
 
-Only the ratios in `load_split` matter, so thirds can be written `[2, 1]`. Write numbers out in full: yaml reads `1e6` as text. A file with a mistake stops the program before it runs anything. Both names and all the values are saved in `simulation_data_<time>.txt`.
+Only the ratios in `load_split` matter, so thirds can be written `[2, 1]`. Write numbers out in full: yaml reads `1e6` as text. A file with a mistake stops the program before it runs anything. Both names and all the values are saved in `simulation_params.txt`.
 
 ### Random seed
 
@@ -140,7 +140,7 @@ The simulation is compiled with [Numba](https://numba.pydata.org/), which has it
 python3 queueing_rl.py --new --numba_seed=7
 ```
 
-Each ρ value gets its own seed, computed from `--numba_seed` and its position in the sweep. Running the same code with the same parameters, seed, and package versions gives the same results, no matter how many workers are used. The seed is saved in `simulation_data_<time>.txt`.
+Each ρ value gets its own seed, computed from `--numba_seed` and its position in the sweep. Running the same code with the same parameters, seed, and package versions gives the same results, no matter how many workers are used. The seed is saved in `simulation_params.txt`.
 
 ### Running locally
 
@@ -233,10 +233,9 @@ Each run creates its own folder in the working directory, `NEW_simulation_<time>
 
 | File | Contents |
 |---|---|
-| `simulation_data_<time>.txt` | Every parameter used for the run |
-| `checkpoint_<time>.npz` | Partial results, updated as each ρ finishes |
-| `NEW_<time>.npz` / `PDGRL_<time>.npz` / `CMU_<time>.npz` / `SOFTMAX_<time>.npz` / `COIN_<time>.npz` | Final ρ values and average backlog |
-| `NEW_<time>.xlsx` / `PDGRL_<time>.xlsx` / `CMU_<time>.xlsx` / `SOFTMAX_<time>.xlsx` / `COIN_<time>.xlsx` | The same results as a spreadsheet |
+| `simulation_params.txt` | Every parameter used for the run |
+| `packets_vs_rho.csv` | The average total packets at each ρ. Written when the run finishes |
+| `checkpoint.npz` | Only while the run is going, or if it stopped early: every result so far, with `finished` marking the ρ values that are done. Deleted once the csv files are written |
 
 ## Acknowledgments
 

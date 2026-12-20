@@ -402,54 +402,78 @@ def worker_new(i, rho, numba_seed):
     lambda_current, prob_success_current = compute_lambda_prob_success(rho)
     y = simulate(NEW, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
 
-    return i, y
+    return i, {"avg_total_packets": y}
 
 def worker_pdgrl(i, rho, numba_seed):
     lambda_current, prob_success_current = compute_lambda_prob_success(rho)
     y = simulate(PDGRL, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
 
-    return i, y
+    return i, {"avg_total_packets": y}
 
 def worker_cmu(i, rho, numba_seed):
     lambda_current, prob_success_current = compute_lambda_prob_success(rho)
     y = simulate(CMU, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
 
-    return i, y
+    return i, {"avg_total_packets": y}
 
 def worker_softmax(i, rho, numba_seed):
     lambda_current, prob_success_current = compute_lambda_prob_success(rho)
     y = simulate(SOFTMAX, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
 
-    return i, y
+    return i, {"avg_total_packets": y}
 
 def worker_coin(i, rho, numba_seed):
     lambda_current, prob_success_current = compute_lambda_prob_success(rho)
     y = simulate(COIN, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
 
-    return i, y
+    return i, {"avg_total_packets": y}
 
 ##########################################################################
 # Run the chosen algorithm
 ##########################################################################
 
-# name -> (worker function, key for the y values in the .npz files)
+# name -> worker function
 ALGORITHMS = {
-    "new": (worker_new, "y_new"),
-    "pdgrl": (worker_pdgrl, "y_pdgrl"),
-    "cmu": (worker_cmu, "y_cmu"),
-    "softmax": (worker_softmax, "y_softmax"),
-    "coin": (worker_coin, "y_coin"),
+    "new": worker_new,
+    "pdgrl": worker_pdgrl,
+    "cmu": worker_cmu,
+    "softmax": worker_softmax,
+    "coin": worker_coin,
 }
 
+# Each result goes in its own csv file, with one row per rho
+CSV_FILES = {
+    "avg_total_packets": "packets_vs_rho.csv",
+}
+
+# A result with several numbers per rho gets one column each: name_1, name_2, ...
+def save_csv_files(output_folder, results):
+    for name, file in CSV_FILES.items():
+        table = pd.DataFrame({"rho": RHO_VALS})
+        values = results[name]
+        if values.ndim == 1:
+            table[name] = values
+        else:
+            for j in range(values.shape[1]):
+                table[f"{name}_{j + 1}"] = values[:, j]
+        table.to_csv(os.path.join(output_folder, file), index=False)
+
+# Saves every result so far. Writing to a temporary file and then renaming it means a crash
+# can never leave a half-written checkpoint. np.savez adds .npz to names that don't end in it
+def save_checkpoint(output_folder, results, finished):
+    temporary_file = os.path.join(output_folder, "checkpoint.tmp.npz")
+    np.savez(temporary_file, rho=RHO_VALS, finished=finished, **results)
+    os.replace(temporary_file, os.path.join(output_folder, "checkpoint.npz"))
+
 def main(algo, numba_seed):
-    worker, y_key = ALGORITHMS[algo]
+    worker = ALGORITHMS[algo]
     label = algo.upper() # "NEW", "PDGRL", "CMU", "SOFTMAX" or "COIN", used in output folder and file names
 
     # Every file from this run goes in its own new folder
     output_folder = f"{label}_simulation_{simulation_start_time}"
     os.makedirs(output_folder)
 
-    with open(os.path.join(output_folder, f"simulation_data_{simulation_start_time}.txt"), "w") as file:
+    with open(os.path.join(output_folder, "simulation_params.txt"), "w") as file:
         file.write(f"Simulation Data for {label} Algorithm {simulation_start_time}\n\n")
         file.write("----------------------------------------------------------------------------\n\n")
         file.write(f"numba_seed = {numba_seed}\n")
@@ -495,8 +519,9 @@ def main(algo, numba_seed):
     # rho = sum lambda
     x_axis = RHO_VALS
 
-    # average of total queue packets (rk) for the latest episode
-    y_vals = np.zeros(len(x_axis))
+    # name -> array with one row per rho. finished says which rho values are done
+    results = {}
+    finished = np.zeros(len(x_axis), dtype=bool)
 
     with ProcessPoolExecutor(max_workers=num_workers) as executor:
 
@@ -510,24 +535,16 @@ def main(algo, numba_seed):
         # now collect results as they finish
         for f in tqdm(as_completed(futures), total=len(futures)):
 
-            i, y = f.result()
-            y_vals[i] = y
-            np.savez(os.path.join(output_folder, f"checkpoint_{simulation_start_time}.npz"), rho=x_axis, **{y_key: y_vals},prob_success_array=PREDETERMINED_PROB_SUCCESS_RET, lmbda_array=PREDETERMINED_LAMBDA_RET, index=i)
+            i, result = f.result()
+            for name, value in result.items():
+                if name not in results: # the first result sets the array's shape. NaN = not finished yet
+                    results[name] = np.full((len(x_axis), *np.shape(value)), np.nan)
+                results[name][i] = value
+            finished[i] = True
+            save_checkpoint(output_folder, results, finished)
 
-    np.savez(os.path.join(output_folder, f'{label}_{simulation_start_time}.npz'), rho=x_axis, **{y_key: y_vals},prob_success_array=PREDETERMINED_PROB_SUCCESS_RET, lmbda_array=PREDETERMINED_LAMBDA_RET)
-
-    df = pd.DataFrame({
-        'rho': x_axis,
-        f'avg tot packets ({label} algo)': y_vals,
-    })
-
-    with pd.ExcelWriter(os.path.join(output_folder, f"{label}_{simulation_start_time}.xlsx"), engine='openpyxl') as writer:
-        df.to_excel(writer, sheet_name='Sheet1', index=False)
-        sheet = writer.sheets['Sheet1']
-        sheet['C1'] = "p_array"  # write directly to C1
-        sheet['C2'] = str(PREDETERMINED_PROB_SUCCESS_RET)
-        sheet['D1'] = "lambda_array"
-        sheet['D2'] = str(PREDETERMINED_LAMBDA_RET)
+    save_csv_files(output_folder, results)
+    os.remove(os.path.join(output_folder, "checkpoint.npz")) # the csv files now hold everything in it
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Queueing RL simulation", parents=[params_parser])

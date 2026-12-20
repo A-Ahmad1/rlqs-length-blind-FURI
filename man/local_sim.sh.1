@@ -20,11 +20,11 @@ Runs the chosen algorithms (default proposed and PDGRL) for the specified number
 .PP
 Stores the data in a new directory named local_sim_<time>, and subdirectories corresponding to the particular simulations.
 .PP
-Each directory contains a checkpoint npz, which stores data as the simulation goes along, so your data is not lost on failure.
+Each directory contains a checkpoint.npz while the simulation runs, which stores data as the simulation goes along, so your data is not lost on failure. It is deleted once the simulation completes.
 .PP
-Also contains the full data, stored upon simulation completion in <NEW/PDGRL/CMU/SOFTMAX/COIN>_<time>.<npz/xlsx>.
+Also contains the full data, stored upon simulation completion in packets_vs_rho.csv.
 .PP
-The simulation parameters are stored in simulation_data_<time>.txt for that particular simulation.
+The simulation parameters are stored in simulation_params.txt for that particular simulation.
 .PP
 Simulations are run sequentially, with the rho values for a given simulation running parallelized based on your CPU core count.
 
