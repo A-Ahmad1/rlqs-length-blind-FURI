@@ -66,6 +66,68 @@ The last point, ρ = 1, is the edge of the stability region. The backlog has no 
 
 Run `./local_sim.sh`, then run all the cells of `analysis.ipynb`. It plots up to ρ = 0.9; set `MAX_RHO = None` in its first code cell for the full range. These results used `queueing_rl.py` as of commit `aaa1018`.
 
+## 2. Links that turn on and off: 8/9 of the capacity region
+
+**The proposed algorithm stays stable up to 8/9 of capacity, and PDGRL stays stable almost up to full capacity.** Each link is now on in a random half of the time slots. Both schedulers see which links are on before choosing a queue.
+
+![Average total packets vs. ρ for PDGRL and the proposed algorithm, with lines at 8/9 of capacity and at full capacity](results/variable_links_backlog_vs_rho_log.png)
+
+*Average total packets in the system vs. utilization ρ, on a log scale. Each curve is the average of 20 seeds, and the error bars are 95% confidence intervals.*
+
+### Why 8/9
+
+- **Capacity is ρ = 0.75.** Both links are off in a quarter of the time slots, and nothing can be served then. No scheduler can be stable above this load.
+- **The proposed algorithm can only learn a priority order.** It sees one bit per queue, so its only real choice is which queue to serve when both can be served. With two queues, that is a fixed priority order.
+- **A fixed priority order can lose up to 1/9 of capacity.** For two queues with independent ON/OFF links and unreliable service, the better of the two orders keeps at least 8/9 of the capacity region. The parameters here are the worst case. The queues are identical, so both orders have the same limit, ρ = 8/9 × 0.75 = 0.667.
+
+### What the simulation shows
+
+- **The proposed algorithm's backlog blows up at the predicted limit.** It rises from 163 packets at ρ = 0.665, just below the limit, to 1,630 at ρ = 0.671, just above it.
+- **Above the limit, the growth matches theory.** With a fixed priority order, the second queue should grow by λ<sub>2</sub> − p<sub>2</sub>c<sub>2</sub>(1 − ρ<sub>1</sub>) packets per time slot, where ρ<sub>1</sub> is the first queue's share of the load. Over 1,000,000 time slots, that predicts an average backlog of about 14,830 at ρ = 0.711 and 21,477 at ρ = 0.730. The simulation gave 14,894 ± 198 and 21,414 ± 201.
+- **PDGRL passes 8/9 of capacity with no jump.** It averages 7.4 packets at ρ = 0.671 and 40 at ρ = 0.737, because it can use the queue lengths to keep both queues under control.
+- **Not seeing queue lengths also costs something below the limit.** The proposed algorithm's backlog is within 5% of PDGRL's up to ρ ≈ 0.34, and 10% higher at ρ = 0.43. By ρ = 0.625 it is more than twice as high.
+
+| ρ | Share of capacity | PDGRL (U = 20) | Proposed |
+|---|---|---|---|
+| 0.198 | 26.5% | 0.325 ± 0.001 | 0.329 ± 0.001 |
+| 0.297 | 39.6% | 0.612 ± 0.001 | 0.632 ± 0.001 |
+| 0.428 | 57.1% | 1.27 ± 0.01 | 1.39 ± 0.01 |
+| 0.560 | 74.6% | 2.77 ± 0.01 | 3.79 ± 0.02 |
+| 0.625 | 83.4% | 4.56 ± 0.04 | 10.1 ± 0.1 |
+| 0.665 | 88.6% | 6.84 ± 0.05 | 163 ± 25 |
+| 0.671 | 89.5% | 7.37 ± 0.06 | 1,630 ± 248 |
+| 0.704 | 93.9% | 12.5 ± 0.1 | 12,678 ± 254 |
+| 0.737 | 98.2% | 40.2 ± 1.4 | 23,821 ± 172 |
+| 0.743 | 99.1% | 80.2 ± 7.1 | 26,029 ± 163 |
+
+*Average total packets, ± the 95% confidence interval.*
+
+Above its limit, a scheduler has no finite long-run average backlog: the queue keeps growing for as long as the simulation runs. The proposed algorithm's values above ρ = 0.667, and both algorithms' values at ρ = 0.75, therefore depend on the length of the final episode. They show that the system is unstable, and are not estimates of a steady average.
+
+<details>
+<summary>The same plot on a linear scale</summary>
+
+![Average total packets vs. ρ on a linear scale](results/variable_links_backlog_vs_rho.png)
+
+</details>
+
+### Parameters
+
+These are the only differences from section 1:
+
+| Parameter | Value |
+|---|---|
+| Service success probabilities | p = [0.9, 0.9] |
+| Load split across queues | [0.5, 0.5] |
+| Links | on with probability [0.5, 0.5] in each time slot (`VARIABLE_CONNECTIONS = True`, `PROB_LINKED`) |
+| Utilization | 100 values from 0.1 to 0.75 |
+
+The cμ rule is left out because it is only known to be optimal when every link is always on.
+
+### Reproducing it
+
+Set the parameters above in `queueing_rl.py`, run `./local_sim.sh`, then run all the cells of `analysis.ipynb`.
+
 ## References
 
 1. B. Liu, Q. Xie, and E. Modiano, "Reinforcement learning for optimal control of queueing systems," *2019 57th Annual Allerton Conference on Communication, Control, and Computing (Allerton)*, 2019, pp. 663–670.

@@ -27,10 +27,10 @@ BUFFER_SIZE_U = 20 # NOTE: if U is zero, the performance should be the same as L
 
 # Connectivity
 # NOTE: Add to simulation data txt file
-VARIABLE_CONNECTIONS = False # if False, every link is always on
+VARIABLE_CONNECTIONS = True # if False, every link is always on
 # Uptime of each link: the fraction of time slots it is ON (0.5 = on half the time).
 # The RL agent sees the on/off status before acting, unlike prob_success, which is a hidden coinflip.
-PROB_LINKED = np.array([0.9, 0.8]) # one value per queue, ignored if VARIABLE_CONNECTIONS is False
+PROB_LINKED = np.array([0.5, 0.5]) # one value per queue, ignored if VARIABLE_CONNECTIONS is False
 # Note: Be careful about choosing good parameters for p_i, c_i, and lambda_i, since the rules for convergence change
 # Add extra parameters code here
 
@@ -43,11 +43,11 @@ NUMBER_OF_RHO_VALS = 100
 # PREDETERMINED_PROB_SUCCESS_RET = np.ones(N_queue) * AVG_PROB_SUCCESS
 # PREDETERMINED_PROB_SUCCESS_RET = np.clip(np.random.dirichlet(np.ones(N_queue)) * AVG_PROB_SUCCESS, 0.05, 0.99) # avoid degenerate behavior by clipping
 # PREDETERMINED_PROB_SUCCESS_RET = np.clip(np.random.uniform(-0.1, 0.1, N_queue) + AVG_PROB_SUCCESS, 0.05, 0.99)
-PREDETERMINED_PROB_SUCCESS_RET = np.array([0.9,0.1]) # np.array([0.9, 0.6, 0.3, 0.1]) #  # Fill in the array
+PREDETERMINED_PROB_SUCCESS_RET = np.array([0.9,0.9]) # np.array([0.9, 0.6, 0.3, 0.1]) #  # Fill in the array
 
 # Pick one
 # PREDETERMINED_LAMBDA_RET = np.random.dirichlet(np.ones(N_queue))
-RHO_EACH = np.array([0.8,0.2]) # np.array([0.60, 0.15, 0.15, 0.10]) #  # sum to 1
+RHO_EACH = np.array([0.5,0.5]) # np.array([0.60, 0.15, 0.15, 0.10]) #  # sum to 1
 PREDETERMINED_LAMBDA_RET = PREDETERMINED_PROB_SUCCESS_RET * RHO_EACH
 
 # Largest stable rho. Links that go down lower the load the server can handle: for every subset S
