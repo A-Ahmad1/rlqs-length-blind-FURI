@@ -5,16 +5,17 @@
 # Usage:
 #     ./local_sim.sh                       (20 seeds)
 #     ./local_sim.sh --num_runs=5          (5 seeds)
+#     ./local_sim.sh --first_seed=2000     (seeds 2000, 2001, ...)
 #     ./local_sim.sh --include_cmu=True    (also runs the cmu rule)
 
 set -e # stop if a run fails
 
 NUM_RUNS=20
 INCLUDE_CMU=False
-FIRST_SEED=1049 # the seeds are FIRST_SEED, FIRST_SEED + 1, ...
+FIRST_SEED=1049 # default, the seeds are FIRST_SEED, FIRST_SEED + 1, ...
 
 usage() {
-    echo "Usage: ./local_sim.sh [--num_runs=<num>] [--include_cmu=<True|False>]   (defaults: $NUM_RUNS, $INCLUDE_CMU)"
+    echo "Usage: ./local_sim.sh [--num_runs=<num>] [--first_seed=<num>] [--include_cmu=<True|False>]   (defaults: $NUM_RUNS, $FIRST_SEED, $INCLUDE_CMU)"
 }
 
 # Opens the manual page, or prints the short usage if that fails (e.g. man isn't installed)
@@ -25,6 +26,7 @@ show_help() {
 while [ $# -gt 0 ]; do
     case "$1" in
         --num_runs=*) NUM_RUNS="${1#*=}" ;;
+        --first_seed=*) FIRST_SEED="${1#*=}" ;;
         --include_cmu=*) INCLUDE_CMU="${1#*=}" ;;
         -h|--help) show_help; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -34,6 +36,11 @@ done
 
 if ! [[ "$NUM_RUNS" =~ ^[1-9][0-9]*$ ]]; then
     echo "--num_runs must be a whole number, 1 or larger (got '$NUM_RUNS')" >&2
+    exit 2
+fi
+
+if ! [[ "$FIRST_SEED" =~ ^(0|[1-9][0-9]*)$ ]]; then
+    echo "--first_seed must be a whole number, 0 or larger (got '$FIRST_SEED')" >&2
     exit 2
 fi
 

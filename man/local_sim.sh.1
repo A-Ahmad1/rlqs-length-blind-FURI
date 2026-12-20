@@ -9,6 +9,7 @@ local_sim.sh \- Run a local simulation (i.e. no slurm job calls) for queueing_rl
 .B local_sim.sh
 .RI [ --num_runs =NUM_RUNS ]
 .RI [ --include_cmu =True/False ]
+.RI [ --first_seed =FIRST_SEED ]
 
 
 .SH DESCRIPTION
@@ -39,7 +40,20 @@ For example:
 .B 	./local_sim.sh --num_runs=5
 
 .PP
-Will run 5 seeds, starting at FIRST_SEED (which is 1049 unless you change it in the code), then increasing by 1 per run, for each of the proposed and PDGRL algorithms.
+Will run 5 seeds, starting at the first seed (1049 unless you change it with --first_seed), then increasing by 1 per run, for each of the proposed and PDGRL algorithms.
+.RE
+
+.TP
+.BR --first_seed=FIRST_SEED
+Specify the seed of the first run. Each run after that increases the seed by 1. Defaults to 1049.
+
+.RS
+For example:
+.PP
+.B 	./local_sim.sh --num_runs=5 --first_seed=2000
+
+.PP
+Will run seeds 2000 to 2004 for each of the proposed and PDGRL algorithms.
 .RE
 
 .TP
