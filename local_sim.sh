@@ -1,23 +1,26 @@
 #!/bin/bash
-# Runs --new, --pdgrl and --cmu for several seeds, one run after another.
+# Runs --new and --pdgrl (and optionally --cmu) for several seeds, one run after another.
 # Everything goes in a new folder next to this script: local_sim_<time>/
 #
 # Usage:
-#     ./local_sim.sh                  (20 seeds)
-#     ./local_sim.sh --num_runs=5     (5 seeds)
+#     ./local_sim.sh                       (20 seeds)
+#     ./local_sim.sh --num_runs=5          (5 seeds)
+#     ./local_sim.sh --include_cmu=True    (also runs the cmu rule)
 
 set -e # stop if a run fails
 
 NUM_RUNS=20
+INCLUDE_CMU=False
 FIRST_SEED=1049 # the seeds are FIRST_SEED, FIRST_SEED + 1, ...
 
 usage() {
-    echo "Usage: ./local_sim.sh [--num_runs=<num>]   (default: $NUM_RUNS)"
+    echo "Usage: ./local_sim.sh [--num_runs=<num>] [--include_cmu=<True|False>]   (defaults: $NUM_RUNS, $INCLUDE_CMU)"
 }
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --num_runs=*) NUM_RUNS="${1#*=}" ;;
+        --include_cmu=*) INCLUDE_CMU="${1#*=}" ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -28,6 +31,13 @@ if ! [[ "$NUM_RUNS" =~ ^[1-9][0-9]*$ ]]; then
     echo "--num_runs must be a whole number, 1 or larger (got '$NUM_RUNS')" >&2
     exit 2
 fi
+
+ALGORITHMS=(new pdgrl)
+case "$INCLUDE_CMU" in
+    True|true) ALGORITHMS+=(cmu) ;;
+    False|false) ;;
+    *) echo "--include_cmu must be True or False (got '$INCLUDE_CMU')" >&2; exit 2 ;;
+esac
 
 cd "$(dirname "${BASH_SOURCE[0]}")"
 OUTPUT_FOLDER="local_sim_$(date +%Y-%m-%d_%H-%M-%S)"
@@ -41,7 +51,7 @@ cd "$OUTPUT_FOLDER"
 echo "Saving to $OUTPUT_FOLDER"
 for ((run = 1; run <= NUM_RUNS; run++)); do
     seed=$((FIRST_SEED + run - 1))
-    for algo in new pdgrl cmu; do
+    for algo in "${ALGORITHMS[@]}"; do
         echo "Run $run/$NUM_RUNS: --$algo, seed $seed"
         python3 queueing_rl.py --$algo --numba_seed=$seed
     done

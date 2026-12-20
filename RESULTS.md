@@ -64,7 +64,7 @@ The last point, ρ = 1, is the edge of the stability region. The backlog has no 
 
 ### Reproducing it
 
-Run `./local_sim.sh`, then run all the cells of `analysis.ipynb`. It plots up to ρ = 0.9; set `MAX_RHO = None` in its first code cell for the full range. These results used `queueing_rl.py` as of commit `aaa1018`.
+Run `./local_sim.sh --include_cmu=True`, then run all the cells of `analysis.ipynb`. It plots up to ρ = 0.9; set `MAX_RHO = None` in its first code cell for the full range. These results used `queueing_rl.py` as of commit `aaa1018`.
 
 ## 2. Links that turn on and off: 8/9 of the capacity region
 
