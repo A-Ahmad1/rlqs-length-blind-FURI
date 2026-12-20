@@ -1,0 +1,3 @@
+name: quick
+num_episodes: 2000
+KMAX: 50000

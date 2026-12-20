@@ -84,6 +84,8 @@ These results were presented at the FURI Research Expo on December 4th, 2026:
 
 ## Running it
 
+For a short guide, see [USAGE.md](USAGE.md). The details are below.
+
 ### Requirements
 
 ```bash

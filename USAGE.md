@@ -68,13 +68,7 @@ TAU: 0.001
 
 ## Quick test
 
-Full runs take a while. To check that everything works, save this as `params/learning/quick.yaml`:
-
-```yaml
-name: quick
-num_episodes: 2000
-KMAX: 50000
-```
+Full runs take a while. To check that everything works, use `quick.yaml`, which shortens the training and the final episode:
 
 ```bash
 ./local_sim.sh --num_runs=2 --learning_params=params/learning/quick.yaml
