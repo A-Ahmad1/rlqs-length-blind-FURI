@@ -124,13 +124,12 @@ With the defaults, a full sweep of one algorithm takes about 25 seconds on a 12-
 
 ### Running many seeds
 
-`local_sim.sh` runs the proposed algorithm and PDGRL for 20 seeds (1049, 1050, ...), one run after another. Change the number of seeds with `--num_runs`, and add the cμ rule with `--include_cmu=True` (it is off by default, since it is only known to be optimal when every link is always on) or the softmax version with `--include_softmax=True`:
+`local_sim.sh` runs the proposed algorithm and PDGRL for 20 seeds (1049, 1050, ...), one run after another. Change the number of seeds with `--num_runs`, and choose the algorithms with `--include_algos`, a comma-separated list (no spaces) of `new`, `pdgrl`, `cmu` and `softmax`:
 
 ```bash
 ./local_sim.sh
 ./local_sim.sh --num_runs=5
-./local_sim.sh --include_cmu=True
-./local_sim.sh --include_softmax=True
+./local_sim.sh --include_algos=new,pdgrl,softmax
 ```
 
 All the runs go in one new folder, `local_sim_<time>/`, along with a copy of the `queueing_rl.py` that produced them. With the defaults, 20 seeds take about 14 minutes on a 12-core machine.

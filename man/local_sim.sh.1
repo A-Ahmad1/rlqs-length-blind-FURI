@@ -8,20 +8,19 @@ local_sim.sh \- Run a local simulation (i.e. no slurm job calls) for queueing_rl
 .SH SYNOPSIS
 .B local_sim.sh
 .RI [ --num_runs =NUM_RUNS ]
-.RI [ --include_cmu =True/False ]
 .RI [ --first_seed =FIRST_SEED ]
-.RI [ --include_softmax =True/False ]
+.RI [ --include_algos =ALGO,ALGO,... ]
 
 
 .SH DESCRIPTION
 
-Runs the proposed and PDGRL algorithms (optionally the cmu as well) for the specified number of seeds (default 20).
+Runs the chosen algorithms (default proposed and PDGRL) for the specified number of seeds (default 20).
 .PP
 Stores the data in a new directory named local_sim_<time>, and subdirectories corresponding to the particular simulations.
 .PP
 Each directory contains a checkpoint npz, which stores data as the simulation goes along, so your data is not lost on failure.
 .PP
-Also contains the full data, stored upon simulation completion in <NEW/PDGRL/CMU>_<time>.<npz/xlsx>.
+Also contains the full data, stored upon simulation completion in <NEW/PDGRL/CMU/SOFTMAX>_<time>.<npz/xlsx>.
 .PP
 The simulation parameters are stored in simulation_data_<time>.txt for that particular simulation.
 .PP
@@ -58,29 +57,16 @@ Will run seeds 2000 to 2004 for each of the proposed and PDGRL algorithms.
 .RE
 
 .TP
-.BR --include_cmu=True/False
-Specify whether or not you want to simulate the cmu algorithm. Will run with the same number of seeds as specified by the num_runs argument.
+.BR --include_algos=ALGO,ALGO,...
+Specify which algorithms you want to simulate, separated by commas with no spaces. Choose from new (proposed), pdgrl, cmu, and softmax (the proposed algorithm, but learning a random split between the queues instead of a fixed order). Defaults to new,pdgrl.
 
 .RS
 For example:
 .PP
-.B 	./local_sim.sh --num_runs=10 --include_cmu=True
+.B 	./local_sim.sh --num_runs=10 --include_algos=new,pdgrl,softmax
 
 .PP
-Will include the cmu algorithm in subdirectories in the generated local_sim_<time> directory. There will be 10 subdirectories for each of the cmu, proposed (new), and PDGRL algorithms corresponding to each of the 10 runs for the algorithms.
-.RE
-
-.TP
-.BR --include_softmax=True/False
-Specify whether or not you want to simulate the softmax version of the proposed algorithm, which learns a random split between the queues instead of a fixed order. Defaults to False.
-
-.RS
-For example:
-.PP
-.B 	./local_sim.sh --num_runs=10 --include_softmax=True
-
-.PP
-Will run 10 seeds for each of the softmax, proposed (new), and PDGRL algorithms.
+Will run 10 seeds for each of the proposed, PDGRL, and softmax algorithms.
 .RE
 
 
