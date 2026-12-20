@@ -12,7 +12,7 @@ This project studies a reinforcement learning (RL) scheduler for a single server
 
 - **N queues** share one server. In each time slot, packets arrive at queue *i* according to a Poisson process with rate λ<sub>i</sub>.
 - The server picks **one queue to serve** per slot. Service succeeds with probability p<sub>i</sub> (an erasure channel), removing one packet.
-- **Links can go down.** In each slot, queue *i*'s link to the server is on with probability c<sub>i</sub> (its uptime), independently of everything else. A queue can't be served while its link is off, but packets still arrive. The scheduler sees which links are on before it acts, while the outcome of a service attempt (p<sub>i</sub>) is hidden until after. Set `VARIABLE_CONNECTIONS = False` to keep every link on.
+- **Links can go down.** In each slot, queue *i*'s link to the server is on with probability c<sub>i</sub> (its uptime), independently of everything else. A queue can't be served while its link is off, but packets still arrive. The scheduler sees which links are on before it acts, while the outcome of a service attempt (p<sub>i</sub>) is hidden until after. Set every `link_uptime` to 1 to keep every link on.
 - **Cost:** the total number of packets left in the system after each slot. By Little's Law, minimizing average backlog also minimizes average delay.
 - **Utilization ρ** sets how heavily the system is loaded. ρ close to 1 is the heavy-traffic regime.
 
@@ -42,15 +42,14 @@ Why the proposed state works here: the cμ rule serves the non-empty queue with 
 
 ## Simulation defaults
 
-These are the values set at the top of `queueing_rl.py`:
+These are the defaults, set in `load_params.py`. Use other values with a yaml file (see [Changing the parameters](#changing-the-parameters)):
 
 | Parameter | Value |
 |---|---|
-| Number of queues `N_queue` | 2 |
-| Service success probabilities | p = [0.9, 0.1] |
-| Load split across queues `RHO_EACH` | [0.8, 0.2] |
-| Random link connectivity `VARIABLE_CONNECTIONS` | False |
-| Link uptimes `PROB_LINKED` (only used if `VARIABLE_CONNECTIONS` is True) | c = [0.9, 0.8] |
+| Number of queues `N_queue` | 2 (the length of `prob_success`) |
+| Service success probabilities `prob_success` | p = [0.9, 0.9] |
+| Load split across queues `load_split` | [0.5, 0.5] |
+| Link uptimes `link_uptime` | c = [0.5, 0.5] (all 1 = always on) |
 | Utilization sweep `RHO_VALS` | 100 values from 0.10 to `RHO_MAX` |
 | Training episodes `num_episodes` | 20,000 |
 | Time slots per training episode `K_time_slots` | 1,000 |
@@ -59,7 +58,7 @@ These are the values set at the top of `queueing_rl.py`:
 | Discount factor `gamma` | 0.95 (`--softmax` uses `SOFTMAX_GAMMA` = 0.99) |
 | Softmax temperature `TAU` (`--softmax` only) | 0.003, relative to Q. Smaller is closer to a fixed order, larger is closer to an even split |
 
-`RHO_MAX` is the largest stable utilization. Links that go down reduce the load the server can handle: for every subset S of queues, Σρ<sub>i</sub> over S must stay below 1 − Π(1 − c<sub>i</sub>). It is 1 when every link is always on, as in the defaults above, and would be 0.98 with `VARIABLE_CONNECTIONS = True`.
+`RHO_MAX` is the largest stable utilization. Links that go down reduce the load the server can handle: for every subset S of queues, Σρ<sub>i</sub> over S must stay below 1 − Π(1 − c<sub>i</sub>). It is 0.75 with the defaults above, and 1 when every link is always on.
 
 Each ρ value is independent, so the sweep runs in parallel with `concurrent.futures.ProcessPoolExecutor`, one ρ per CPU core.
 
@@ -104,6 +103,33 @@ The script contains five algorithms, and each run uses one of them. Choose it wi
 | `--softmax` | A version of the proposed algorithm that learns a random split between the queues (e.g. 80/20) instead of a fixed priority order. It sees the same 2<sup>N</sup> states |
 | `--coin` | A coin flip: picks evenly at random among the available queues. It learns nothing, so it shows whether a learned split is better than a random one |
 
+### Changing the parameters
+
+Two yaml files hold the parameters, so you don't have to edit the code:
+
+| Option | Contents | Examples |
+|---|---|---|
+| `--system_params=<file>` | The queueing system: `name`, `prob_success`, `load_split` and `link_uptime`. All four are required | `params/system/` |
+| `--learning_params=<file>` | How the algorithms learn: `name`, plus any of `num_episodes`, `K_time_slots`, `KMAX`, `gamma`, `epsilon`, `BUFFER_SIZE_U`, `TAU` and `SOFTMAX_GAMMA`. Anything left out keeps its default | `params/learning/` |
+
+For example, `params/system/unequal_loads.yaml`:
+
+```yaml
+name: unequal_loads
+prob_success: [0.9, 0.9]
+load_split: [0.6, 0.4]
+link_uptime: [0.5, 0.5]
+```
+
+Both options work with `queueing_rl.py` and `local_sim.sh`:
+
+```bash
+python3 queueing_rl.py --softmax --system_params=params/system/unequal_loads.yaml
+./local_sim.sh --system_params=params/system/unequal_loads.yaml --learning_params=params/learning/small_tau.yaml
+```
+
+Only the ratios in `load_split` matter, so thirds can be written `[2, 1]`. Write numbers out in full: yaml reads `1e6` as text. A file with a mistake stops the program before it runs anything. Both names and all the values are saved in `simulation_data_<time>.txt`.
+
 ### Random seed
 
 The simulation is compiled with [Numba](https://numba.pydata.org/), which has its own random number generator. Set its seed with `--numba_seed` (default: 1049):
@@ -121,7 +147,7 @@ python3 queueing_rl.py --new
 python3 queueing_rl.py --pdgrl
 ```
 
-With the defaults, a full sweep of one algorithm takes about 25 seconds on a 12-core machine. For a quicker test, lower `num_episodes`, `KMAX` and `NUMBER_OF_RHO_VALS`.
+With the defaults, a full sweep of one algorithm takes about 25 seconds on a 12-core machine. For a quicker test, lower `num_episodes` and `KMAX` with a learning file.
 
 ### Running many seeds
 
@@ -133,7 +159,7 @@ With the defaults, a full sweep of one algorithm takes about 25 seconds on a 12-
 ./local_sim.sh --include_algos=new,pdgrl,softmax
 ```
 
-All the runs go in one new folder, `local_sim_<time>/`, along with a copy of the `queueing_rl.py` that produced them. With the defaults, 20 seeds take about 14 minutes on a 12-core machine.
+All the runs go in one new folder, `local_sim_<time>/`, along with a copy of the code and yaml files that produced them. With the defaults, 20 seeds take about 14 minutes on a 12-core machine.
 
 To see every option, open the manual page:
 

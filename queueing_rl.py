@@ -7,32 +7,33 @@ from concurrent.futures import ProcessPoolExecutor, as_completed # Parallel proc
 import multiprocessing as mp
 import os
 from datetime import datetime
+from load_params import SYSTEM, LEARNING, params_parser # the defaults, or the values from the yaml files
 
 # Used in folder and file names, so no spaces or colons (Windows doesn't allow colons)
 # Year-month-day_hour-minute-second-microsecond. Microseconds keep runs started in the same second apart
 simulation_start_time = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f")
 
-num_episodes = 20000
-N_queue = 2
-K_time_slots = 1000 #ALT: do 2k iter per ep, then at last do KMAX for averaging##### OLD: #32000 for 1 mil
-KMAX = 1000000 # ALT: KMAX for last ep averaging
+# NOTE: change the SYSTEM and LEARNING values with a yaml file, or change their defaults in load_params.py
+num_episodes = LEARNING["num_episodes"]
+N_queue = len(SYSTEM["prob_success"])
+K_time_slots = LEARNING["K_time_slots"]
+KMAX = LEARNING["KMAX"] # time slots in the last episode, for averaging
 C_WEIGHTS = np.ones(N_queue)
-gamma = 0.95
+gamma = LEARNING["gamma"]
 initial_packets = 0 
 time_slot_length = 1 
 num_workers = os.cpu_count()
-epsilon = 1 # Initial Exploration rate
+epsilon = LEARNING["epsilon"] # Initial Exploration rate
 queue_is_initially_on = True
-BUFFER_SIZE_U = 20 # NOTE: if U is zero, the performance should be the same as LCQ
-TAU = 0.003 # softmax only, relative to Q: smaller = closer to a fixed order, larger = closer to an even split
-SOFTMAX_GAMMA = 0.99 # softmax only, the other algorithms use gamma
+BUFFER_SIZE_U = LEARNING["BUFFER_SIZE_U"] # NOTE: if U is zero, the performance should be the same as LCQ
+TAU = LEARNING["TAU"] # softmax only, relative to Q: smaller = closer to a fixed order, larger = closer to an even split
+SOFTMAX_GAMMA = LEARNING["SOFTMAX_GAMMA"] # softmax only, the other algorithms use gamma
 
 # Connectivity
-# NOTE: Add to simulation data txt file
-VARIABLE_CONNECTIONS = True # if False, every link is always on
 # Uptime of each link: the fraction of time slots it is ON (0.5 = on half the time).
 # The RL agent sees the on/off status before acting, unlike prob_success, which is a hidden coinflip.
-PROB_LINKED = np.array([0.5, 0.5]) # one value per queue, ignored if VARIABLE_CONNECTIONS is False
+PROB_LINKED = np.array(SYSTEM["link_uptime"], dtype=float) # one value per queue
+VARIABLE_CONNECTIONS = bool(np.any(PROB_LINKED < 1)) # False if every link is always on
 # Note: Be careful about choosing good parameters for p_i, c_i, and lambda_i, since the rules for convergence change
 # Add extra parameters code here
 
@@ -41,15 +42,8 @@ DEFAULT_NUMBA_SEED = 1049 # change it for one run with --numba_seed=<seed>
 AVG_PROB_SUCCESS = 0.5
 NUMBER_OF_RHO_VALS = 100
 
-### Pick one
-# PREDETERMINED_PROB_SUCCESS_RET = np.ones(N_queue) * AVG_PROB_SUCCESS
-# PREDETERMINED_PROB_SUCCESS_RET = np.clip(np.random.dirichlet(np.ones(N_queue)) * AVG_PROB_SUCCESS, 0.05, 0.99) # avoid degenerate behavior by clipping
-# PREDETERMINED_PROB_SUCCESS_RET = np.clip(np.random.uniform(-0.1, 0.1, N_queue) + AVG_PROB_SUCCESS, 0.05, 0.99)
-PREDETERMINED_PROB_SUCCESS_RET = np.array([0.9,0.9]) # np.array([0.9, 0.6, 0.3, 0.1]) #  # Fill in the array
-
-# Pick one
-# PREDETERMINED_LAMBDA_RET = np.random.dirichlet(np.ones(N_queue))
-RHO_EACH = np.array([0.5,0.5]) # np.array([0.60, 0.15, 0.15, 0.10]) #  # sum to 1
+PREDETERMINED_PROB_SUCCESS_RET = np.array(SYSTEM["prob_success"], dtype=float)
+RHO_EACH = np.array(SYSTEM["load_split"], dtype=float)
 PREDETERMINED_LAMBDA_RET = PREDETERMINED_PROB_SUCCESS_RET * RHO_EACH
 
 # Largest stable rho. Links that go down lower the load the server can handle: for every subset S
@@ -78,7 +72,7 @@ def compute_lambda_prob_success(rho):
 # State indices
 #
 # NOTE: functions marked @njit are compiled by numba. They treat the global parameters above as
-#       constants, so change parameters by editing this file, not while the program is running.
+#       constants, so set parameters before it starts (see load_params.py), not while the program is running.
 #
 # In all of them:
 #     L[i]  = number of packets in queue i
@@ -459,7 +453,10 @@ def main(algo, numba_seed):
         file.write(f"Simulation Data for {label} Algorithm {simulation_start_time}\n\n")
         file.write("----------------------------------------------------------------------------\n\n")
         file.write(f"numba_seed = {numba_seed}\n")
+        file.write(f"system_params = {SYSTEM['name']}\n")
+        file.write(f"learning_params = {LEARNING['name']}\n")
         file.write(f"num_episodes = {num_episodes}\n")
+        file.write(f"KMAX = {KMAX}\n")
         file.write(f"N_queue = {N_queue}\n")
         file.write(f"K_time_slots = {K_time_slots}\n")
         file.write(f"BUFFER_SIZE_U = {BUFFER_SIZE_U}\n")
@@ -533,7 +530,7 @@ def main(algo, numba_seed):
         sheet['D2'] = str(PREDETERMINED_LAMBDA_RET)
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Queueing RL simulation")
+    parser = argparse.ArgumentParser(description="Queueing RL simulation", parents=[params_parser])
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--new", dest="algo", action="store_const", const="new", help="run the new algorithm")
     group.add_argument("--pdgrl", dest="algo", action="store_const", const="pdgrl", help="run the PDGRL algorithm")

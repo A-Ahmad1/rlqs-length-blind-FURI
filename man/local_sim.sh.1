@@ -10,6 +10,8 @@ local_sim.sh \- Run a local simulation (i.e. no slurm job calls) for queueing_rl
 .RI [ --num_runs =NUM_RUNS ]
 .RI [ --first_seed =FIRST_SEED ]
 .RI [ --include_algos =ALGO,ALGO,... ]
+.RI [ --system_params =FILE ]
+.RI [ --learning_params =FILE ]
 
 
 .SH DESCRIPTION
@@ -67,6 +69,32 @@ For example:
 
 .PP
 Will run 10 seeds for each of the proposed, PDGRL, and softmax algorithms.
+.RE
+
+.TP
+.BR --system_params=FILE
+Specify a yaml file that describes the queueing system: name, prob_success, load_split, and link_uptime (all required). Defaults to the values in load_params.py. See params/system/ for examples.
+
+.RS
+For example:
+.PP
+.B 	./local_sim.sh --system_params=params/system/unequal_loads.yaml
+
+.PP
+Will run two queues with a 60/40 load split.
+.RE
+
+.TP
+.BR --learning_params=FILE
+Specify a yaml file with the learning settings: name (required), and any of num_episodes, K_time_slots, KMAX, gamma, epsilon, BUFFER_SIZE_U, TAU, and SOFTMAX_GAMMA. Settings that are left out keep the defaults in load_params.py. See params/learning/ for examples.
+
+.RS
+For example:
+.PP
+.B 	./local_sim.sh --learning_params=params/learning/small_tau.yaml
+
+.PP
+Will run with TAU = 0.001, and every other setting at its default.
 .RE
 
 

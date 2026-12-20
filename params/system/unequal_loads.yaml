@@ -1,0 +1,4 @@
+name: unequal_loads
+prob_success: [0.9, 0.9]
+load_split: [0.6, 0.4]
+link_uptime: [0.5, 0.5]

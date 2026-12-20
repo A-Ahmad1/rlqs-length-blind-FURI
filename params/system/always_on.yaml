@@ -1,0 +1,4 @@
+name: always_on
+prob_success: [0.9, 0.1]
+load_split: [0.8, 0.2]
+link_uptime: [1, 1]

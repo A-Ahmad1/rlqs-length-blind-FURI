@@ -6,3 +6,4 @@ numba
 matplotlib
 scipy
 notebook
+pyyaml
