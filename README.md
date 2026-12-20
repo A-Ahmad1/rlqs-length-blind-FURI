@@ -147,7 +147,7 @@ NOTE: You will need a mamba environment that you name RL_queueing_env containing
 
 ### Outputs
 
-Each run writes its files to the working directory, named with the run's start time:
+Each run creates its own folder in the working directory, `NEW_simulation_<time>/` or `PDGRL_simulation_<time>/`, where `<time>` is the run's start time. It contains:
 
 | File | Contents |
 |---|---|

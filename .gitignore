@@ -7,6 +7,8 @@ venv/
 
 # Simulation outputs (written to the working directory on every run).
 # Copy the results you want to publish into results/ and commit those.
+/NEW_simulation_*/
+/PDGRL_simulation_*/
 /simulation_data_*.txt
 /checkpoint_*.npz
 /PDGRL_*.npz

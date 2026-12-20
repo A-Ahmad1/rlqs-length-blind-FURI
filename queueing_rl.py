@@ -8,7 +8,9 @@ import multiprocessing as mp
 import os
 from datetime import datetime
 
-simulation_start_time = datetime.now()
+# Used in folder and file names, so no spaces or colons (Windows doesn't allow colons)
+# Year-month-day_hour-minute-second-microsecond. Microseconds keep runs started in the same second apart
+simulation_start_time = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f")
 
 num_episodes = 20000
 N_queue = 2
@@ -316,9 +318,13 @@ ALGORITHMS = {
 
 def main(algo, numba_seed):
     worker, y_key = ALGORITHMS[algo]
-    label = algo.upper() # "NEW" or "PDGRL", used in output file names
+    label = algo.upper() # "NEW" or "PDGRL", used in output folder and file names
 
-    with open(f"simulation_data_{simulation_start_time}.txt", "w") as file:
+    # Every file from this run goes in its own new folder
+    output_folder = f"{label}_simulation_{simulation_start_time}"
+    os.makedirs(output_folder)
+
+    with open(os.path.join(output_folder, f"simulation_data_{simulation_start_time}.txt"), "w") as file:
         file.write(f"Simulation Data for {label} Algorithm {simulation_start_time}\n\n")
         file.write("----------------------------------------------------------------------------\n\n")
         file.write(f"numba_seed = {numba_seed}\n")
@@ -375,16 +381,16 @@ def main(algo, numba_seed):
 
             i, y = f.result()
             y_vals[i] = y
-            np.savez(f"checkpoint_{simulation_start_time}.npz", rho=x_axis, **{y_key: y_vals},prob_success_array=PREDETERMINED_PROB_SUCCESS_RET, lmbda_array=PREDETERMINED_LAMBDA_RET, index=i)
+            np.savez(os.path.join(output_folder, f"checkpoint_{simulation_start_time}.npz"), rho=x_axis, **{y_key: y_vals},prob_success_array=PREDETERMINED_PROB_SUCCESS_RET, lmbda_array=PREDETERMINED_LAMBDA_RET, index=i)
 
-    np.savez(f'{label}_{simulation_start_time}.npz', rho=x_axis, **{y_key: y_vals},prob_success_array=PREDETERMINED_PROB_SUCCESS_RET, lmbda_array=PREDETERMINED_LAMBDA_RET)
+    np.savez(os.path.join(output_folder, f'{label}_{simulation_start_time}.npz'), rho=x_axis, **{y_key: y_vals},prob_success_array=PREDETERMINED_PROB_SUCCESS_RET, lmbda_array=PREDETERMINED_LAMBDA_RET)
 
     df = pd.DataFrame({
         'rho': x_axis,
         f'avg tot packets ({label} algo)': y_vals,
     })
 
-    with pd.ExcelWriter(f"{label}_{simulation_start_time}.xlsx", engine='openpyxl') as writer:
+    with pd.ExcelWriter(os.path.join(output_folder, f"{label}_{simulation_start_time}.xlsx"), engine='openpyxl') as writer:
         df.to_excel(writer, sheet_name='Sheet1', index=False)
         sheet = writer.sheets['Sheet1']
         sheet['C1'] = "p_array"  # write directly to C1
