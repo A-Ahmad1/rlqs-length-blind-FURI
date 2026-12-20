@@ -1,0 +1,64 @@
+.TH LOCAL_SIM.SH 1 "December 2026"
+
+
+.SH NAME
+local_sim.sh \- Run a local simulation (i.e. no slurm job calls) for queueing_rl.py
+
+
+.SH SYNOPSIS
+.B local_sim.sh
+.RI [ --num_runs =NUM_RUNS ]
+.RI [ --include_cmu =True/False ]
+
+
+.SH DESCRIPTION
+
+Runs the proposed and PDGRL algorithms (optionally the cmu as well) for the specified number of seeds (default 20).
+.PP
+Stores the data in a new directory named local_sim_<time>, and subdirectories corresponding to the particular simulations.
+.PP
+Each directory contains a checkpoint npz, which stores data as the simulation goes along, so your data is not lost on failure.
+.PP
+Also contains the full data, stored upon simulation completion in <NEW/PDGRL/CMU>_<time>.<npz/xlsx>.
+.PP
+The simulation parameters are stored in simulation_data_<time>.txt for that particular simulation.
+.PP
+Simulations are run sequentially, with the rho values for a given simulation running parallelized based on your CPU core count.
+
+
+
+.SH OPTIONS
+
+.TP
+.BR --num_runs=NUM_RUNS
+Specify the number of seeds per algorithm that you want to simulate. Defaults to 20.
+
+.RS 
+For example:
+.PP
+.B 	./local_sim.sh --num_runs=5
+
+.PP
+Will run 5 seeds, starting at FIRST_SEED (which is 1049 unless you change it in the code), then increasing by 1 per run, for each of the proposed and PDGRL algorithms.
+.RE
+
+.TP
+.BR --include_cmu=True/False
+Specify whether or not you want to simulate the cmu algorithm. Will run with the same number of seeds as specified by the num_runs argument.
+
+.RS
+For example:
+.PP
+.B 	./local_sim.sh --num_runs=10 --include_cmu=True
+
+.PP
+Will include the cmu algorithm in subdirectories in the generated local_sim_<time> directory. There will be 10 subdirectories for each of the cmu, proposed (new), and PDGRL algorithms corresponding to each of the 10 runs for the algorithms.
+.RE
+
+
+.SH AUTHOR
+A-Ahmad1
+
+
+.SH LICENSE
+MIT License

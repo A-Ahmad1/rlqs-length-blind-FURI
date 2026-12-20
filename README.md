@@ -132,6 +132,12 @@ With the defaults, a full sweep of one algorithm takes about 25 seconds on a 12-
 
 All the runs go in one new folder, `local_sim_<time>/`, along with a copy of the `queueing_rl.py` that produced them. With the defaults, 20 seeds take about 14 minutes on a 12-core machine.
 
+To see every option, open the manual page:
+
+```bash
+./local_sim.sh --help
+```
+
 ### Plotting the results
 
 `analysis.ipynb` plots the average total packets against ρ for every algorithm, averaged over the seeds of a `local_sim.sh` run. If the run includes the cμ rule and every link is always on, it also plots how far each learned policy is from the cμ rule. By default it uses the newest `local_sim_<time>/` folder and shows 95% confidence intervals as error bars. It only plots ρ up to 0.9. Set `SIM_FOLDER`, `ERROR_BARS` and `MAX_RHO` in the first code cell to change that (`MAX_RHO = None` plots the whole sweep). The plots and a table of the values are saved in the simulation folder.

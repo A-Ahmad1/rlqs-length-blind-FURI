@@ -17,11 +17,16 @@ usage() {
     echo "Usage: ./local_sim.sh [--num_runs=<num>] [--include_cmu=<True|False>]   (defaults: $NUM_RUNS, $INCLUDE_CMU)"
 }
 
+# Opens the manual page, or prints the short usage if that fails (e.g. man isn't installed)
+show_help() {
+    man "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/man/local_sim.sh.1" 2>/dev/null || usage
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
         --num_runs=*) NUM_RUNS="${1#*=}" ;;
         --include_cmu=*) INCLUDE_CMU="${1#*=}" ;;
-        -h|--help) usage; exit 0 ;;
+        -h|--help) show_help; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
     shift
