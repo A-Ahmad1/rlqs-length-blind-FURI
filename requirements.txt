@@ -3,3 +3,6 @@ pandas
 tqdm
 openpyxl
 numba
+matplotlib
+scipy
+notebook

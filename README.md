@@ -128,6 +128,10 @@ With the defaults, a full sweep of one algorithm takes about 25 seconds on a 12-
 
 All the runs go in one new folder, `local_sim_<time>/`, along with a copy of the `queueing_rl.py` that produced them. With the defaults, 20 seeds take about 16 minutes on a 12-core machine.
 
+### Plotting the results
+
+`analysis.ipynb` plots the average total packets against ρ for both algorithms, averaged over the seeds of a `local_sim.sh` run. By default it uses the newest `local_sim_<time>/` folder and shows 95% confidence intervals as error bars. Set `SIM_FOLDER` and `ERROR_BARS` in the first code cell to change that. The plots and a table of the values are saved in the simulation folder.
+
 ### Running on an HPC cluster (Slurm)
 
 `sol_script.sh` is the job script used on ASU's Sol supercomputer. It requests 100 CPU cores, one for each ρ value, so the whole sweep runs in parallel:
