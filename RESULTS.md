@@ -64,7 +64,7 @@ The last point, ρ = 1, is the edge of the stability region. The backlog has no 
 
 ### Reproducing it
 
-Run `./local_sim.sh --system_params=params/system/always_on.yaml --include_algos=new,pdgrl,cmu`, then run all the cells of `analysis.ipynb`. It plots up to ρ = 0.9; set `MAX_RHO = None` in its first code cell for the full range. These results were made with `queueing_rl.py` as of commit `aaa1018`.
+Run `./local_sim.sh --system_params=params/system/always_on.yaml --include_algos=new,pdgrl,cmu`, then `python3 visualize.py --compare_to=cmu --x_axis=0.1,0.9`. Leave out `--x_axis` for the full range. These results were made with `queueing_rl.py` as of commit `aaa1018`.
 
 ## 2. Links that turn on and off: 8/9 of the capacity region
 
@@ -138,7 +138,7 @@ The cμ rule is left out because it is only known to be optimal when every link 
 
 ### Reproducing it
 
-Run `./local_sim.sh --system_params=params/system/identical.yaml`, then run all the cells of `analysis.ipynb`.
+Run `./local_sim.sh --system_params=params/system/identical.yaml`, then `python3 visualize.py`.
 
 ## 3. Softmax: going past 8/9 without seeing queue lengths
 
@@ -187,7 +187,7 @@ Two identical queues are the easiest case for a split, because the ideal one is 
 
 ### Parameters and reproducing it
 
-The parameters are the same as in section 2. The softmax version also uses `TAU` = 0.003 and `SOFTMAX_GAMMA` = 0.99. Run `./local_sim.sh --system_params=params/system/identical.yaml --include_algos=new,pdgrl,softmax`, then run all the cells of `analysis.ipynb`.
+The parameters are the same as in section 2. The softmax version also uses `TAU` = 0.003 and `SOFTMAX_GAMMA` = 0.99. Run `./local_sim.sh --system_params=params/system/identical.yaml --include_algos=new,pdgrl,softmax`, then `python3 visualize.py`. For the softmax vs. PDGRL plot, add `--show_algos=pdgrl,softmax --x_axis=0.1,0.745`.
 
 ## References
 

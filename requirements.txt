@@ -5,5 +5,4 @@ openpyxl
 numba
 matplotlib
 scipy
-notebook
 pyyaml

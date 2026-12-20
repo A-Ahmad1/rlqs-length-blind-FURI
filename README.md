@@ -171,7 +171,33 @@ To see every option, open the manual page:
 
 ### Plotting the results
 
-`analysis.ipynb` plots the average total packets against ρ for every algorithm, averaged over the seeds of a `local_sim.sh` run. If the run includes the cμ rule and every link is always on, it also plots how far each learned policy is from the cμ rule. By default it uses the newest `local_sim_<time>/` folder and shows 95% confidence intervals as error bars. It only plots ρ up to 0.9. Set `SIM_FOLDER`, `ERROR_BARS` and `MAX_RHO` in the first code cell to change that (`MAX_RHO = None` plots the whole sweep). The plots and a table of the values are saved in the simulation folder.
+`visualize.py` plots the newest `local_sim_<time>/` folder, averaged over its seeds, with error bars:
+
+```bash
+python3 visualize.py
+python3 visualize.py --show_algos=pdgrl,softmax --x_axis=0.1,0.7
+```
+
+It saves these files in `local_sim_<time>/visualizations/`, replacing the ones from the last time:
+
+| File | Contents |
+|---|---|
+| `backlog.png` | Average total packets vs. ρ |
+| `backlog_log.png` | The same, on a log scale |
+| `backlog_detailed.png`, `backlog_log_detailed.png` | The same two plots, with lines at 8/9 of capacity and at full capacity, and shading where the proposed algorithm is unstable. Only for 2 queues with links that vary |
+| `difference_from_pdgrl.png` | How far each algorithm is from PDGRL, in % |
+| `table.csv` | The averages and error bars at every ρ |
+
+| Option | What it does | Default |
+|---|---|---|
+| `--sim_folder=<dir>` | The simulation to plot | The newest |
+| `--save_to=<dir>` | Where to save the files | `visualizations/` in the simulation folder |
+| `--show_algos=new,pdgrl` | Algorithms to show | All that were run |
+| `--compare_to=cmu` | Baseline of the difference plot, or `none` to skip it | `pdgrl` |
+| `--x_axis=0.1,0.9` | Range of ρ to show | The whole sweep |
+| `--error_bars=sd` | `ci95` (95% confidence interval) or `sd` (standard deviation) | `ci95` |
+
+The difference plot always uses 95% confidence intervals.
 
 ### Running on an HPC cluster (Slurm)
 

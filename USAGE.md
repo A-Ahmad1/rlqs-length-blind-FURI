@@ -32,9 +32,20 @@ For example:
 
 ## 3. Plot the results
 
-Open `analysis.ipynb` with a Python kernel and run all the cells. It uses the newest `local_sim_<time>/` folder, and saves the plots there.
+```bash
+python3 visualize.py
+```
 
-To plot an older run, set `SIM_FOLDER` in the first code cell.
+This plots the newest simulation, and saves the plots and a table in `local_sim_<time>/visualizations/`.
+
+| Option | What it does | Default |
+|---|---|---|
+| `--show_algos=new,pdgrl` | Algorithms to show | All that were run |
+| `--x_axis=0.1,0.9` | Range of ρ to show | The whole sweep |
+| `--compare_to=cmu` | Baseline of the difference plot (`none` to skip it) | `pdgrl` |
+| `--error_bars=sd` | `ci95` (95% confidence interval) or `sd` (standard deviation) | `ci95` |
+| `--sim_folder=<dir>` | The simulation to plot | The newest |
+| `--save_to=<dir>` | Where to save | `visualizations/` in the simulation folder |
 
 ## Algorithms
 
