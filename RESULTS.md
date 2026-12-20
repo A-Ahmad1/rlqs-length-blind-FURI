@@ -72,7 +72,7 @@ Run `./local_sim.sh`, then run all the cells of `analysis.ipynb`. It plots up to
 
 ![Average total packets vs. ρ for PDGRL and the proposed algorithm, with lines at 8/9 of capacity and at full capacity](results/variable_links_backlog_vs_rho_log.png)
 
-*Average total packets in the system vs. utilization ρ, on a log scale. Each curve is the average of 20 seeds, and the error bars are 95% confidence intervals.*
+*Average total packets in the system vs. utilization ρ, on a log scale. Each curve is the average of 20 seeds, and the error bars are 95% confidence intervals. In the shaded region the proposed algorithm is unstable, so its values depend on how long the simulation runs.*
 
 ### Why 8/9
 
@@ -83,7 +83,6 @@ Run `./local_sim.sh`, then run all the cells of `analysis.ipynb`. It plots up to
 ### What the simulation shows
 
 - **The proposed algorithm's backlog blows up at the predicted limit.** It rises from 163 packets at ρ = 0.665, just below the limit, to 1,630 at ρ = 0.671, just above it.
-- **Above the limit, the growth matches theory.** With a fixed priority order, the second queue should grow by λ<sub>2</sub> − p<sub>2</sub>c<sub>2</sub>(1 − ρ<sub>1</sub>) packets per time slot, where ρ<sub>1</sub> is the first queue's share of the load. Over 1,000,000 time slots, that predicts an average backlog of about 14,830 at ρ = 0.711 and 21,477 at ρ = 0.730. The simulation gave 14,894 ± 198 and 21,414 ± 201.
 - **PDGRL passes 8/9 of capacity with no jump.** It averages 7.4 packets at ρ = 0.671 and 40 at ρ = 0.737, because it can use the queue lengths to keep both queues under control.
 - **Not seeing queue lengths also costs something below the limit.** The proposed algorithm's backlog is within 5% of PDGRL's up to ρ ≈ 0.34, and 10% higher at ρ = 0.43. By ρ = 0.625 it is more than twice as high.
 
@@ -102,14 +101,27 @@ Run `./local_sim.sh`, then run all the cells of `analysis.ipynb`. It plots up to
 
 *Average total packets, ± the 95% confidence interval.*
 
-Above its limit, a scheduler has no finite long-run average backlog: the queue keeps growing for as long as the simulation runs. The proposed algorithm's values above ρ = 0.667, and both algorithms' values at ρ = 0.75, therefore depend on the length of the final episode. They show that the system is unstable, and are not estimates of a steady average.
+### Why the curve flattens instead of going to infinity
 
-<details>
-<summary>The same plot on a linear scale</summary>
+Past ρ = 0.667, the proposed algorithm's true long-run average backlog is infinite, but a simulation of finite length can only show a finite number. The low-priority queue gains packets faster than it loses them, so its length grows in a roughly straight line from 0 to (growth rate × K) over the K time slots of the final episode. The average of that line is half its final height:
+
+> average backlog ≈ growth rate × K / 2
+
+The growth rate is the queue's arrival rate minus the rate at which it can be served, λ<sub>2</sub> − p<sub>2</sub>c<sub>2</sub>(1 − ρ<sub>1</sub>), where ρ<sub>1</sub> = ρ/2 is the load of the high-priority queue. With these parameters it equals 0.675 × (ρ − 0.667) packets per time slot. With K = 1,000,000, the formula matches the simulation:
+
+| ρ | Predicted average | Simulated average |
+|---|---|---|
+| 0.678 | 3,750 | 3,765 ± 235 |
+| 0.711 | 14,830 | 14,894 ± 198 |
+| 0.750 | 28,125 | 28,176 ± 227 |
+
+So past the limit, the average rises in a **straight line** with ρ. A log scale shows ratios, and going from 3,750 to 28,125 is less than one factor of 10, so the line looks almost flat after the jump at ρ = 0.667. That is what gives the curve its S shape. The flat part is not a steady state: its height is set by K, and a run 10 times longer would put it about 10 times higher. On a linear scale, the straight line is easy to see:
 
 ![Average total packets vs. ρ on a linear scale](results/variable_links_backlog_vs_rho.png)
 
-</details>
+*The same data on a linear scale.*
+
+PDGRL's value at ρ = 0.75 also depends on the run length, because no scheduler is stable at full capacity.
 
 ### Parameters
 
