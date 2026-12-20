@@ -1,21 +1,23 @@
 #!/bin/bash
-# Runs --new and --pdgrl (and optionally --cmu) for several seeds, one run after another.
+# Runs --new and --pdgrl (and optionally --cmu and --softmax) for several seeds, one run after another.
 # Everything goes in a new folder next to this script: local_sim_<time>/
 #
 # Usage:
-#     ./local_sim.sh                       (20 seeds)
-#     ./local_sim.sh --num_runs=5          (5 seeds)
-#     ./local_sim.sh --first_seed=2000     (seeds 2000, 2001, ...)
-#     ./local_sim.sh --include_cmu=True    (also runs the cmu rule)
+#     ./local_sim.sh                           (20 seeds)
+#     ./local_sim.sh --num_runs=5              (5 seeds)
+#     ./local_sim.sh --first_seed=2000         (seeds 2000, 2001, ...)
+#     ./local_sim.sh --include_cmu=True        (also runs the cmu rule)
+#     ./local_sim.sh --include_softmax=True    (also runs the softmax version of --new)
 
 set -e # stop if a run fails
 
 NUM_RUNS=20
 INCLUDE_CMU=False
+INCLUDE_SOFTMAX=False
 FIRST_SEED=1049 # default, the seeds are FIRST_SEED, FIRST_SEED + 1, ...
 
 usage() {
-    echo "Usage: ./local_sim.sh [--num_runs=<num>] [--first_seed=<num>] [--include_cmu=<True|False>]   (defaults: $NUM_RUNS, $FIRST_SEED, $INCLUDE_CMU)"
+    echo "Usage: ./local_sim.sh [--num_runs=<num>] [--first_seed=<num>] [--include_cmu=<True|False>] [--include_softmax=<True|False>]   (defaults: $NUM_RUNS, $FIRST_SEED, $INCLUDE_CMU, $INCLUDE_SOFTMAX)"
 }
 
 # Opens the manual page, or prints the short usage if that fails (e.g. man isn't installed)
@@ -28,6 +30,7 @@ while [ $# -gt 0 ]; do
         --num_runs=*) NUM_RUNS="${1#*=}" ;;
         --first_seed=*) FIRST_SEED="${1#*=}" ;;
         --include_cmu=*) INCLUDE_CMU="${1#*=}" ;;
+        --include_softmax=*) INCLUDE_SOFTMAX="${1#*=}" ;;
         -h|--help) show_help; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -49,6 +52,11 @@ case "$INCLUDE_CMU" in
     True|true) ALGORITHMS+=(cmu) ;;
     False|false) ;;
     *) echo "--include_cmu must be True or False (got '$INCLUDE_CMU')" >&2; exit 2 ;;
+esac
+case "$INCLUDE_SOFTMAX" in
+    True|true) ALGORITHMS+=(softmax) ;;
+    False|false) ;;
+    *) echo "--include_softmax must be True or False (got '$INCLUDE_SOFTMAX')" >&2; exit 2 ;;
 esac
 
 cd "$(dirname "${BASH_SOURCE[0]}")"

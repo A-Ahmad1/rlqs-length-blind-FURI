@@ -10,6 +10,7 @@ local_sim.sh \- Run a local simulation (i.e. no slurm job calls) for queueing_rl
 .RI [ --num_runs =NUM_RUNS ]
 .RI [ --include_cmu =True/False ]
 .RI [ --first_seed =FIRST_SEED ]
+.RI [ --include_softmax =True/False ]
 
 
 .SH DESCRIPTION
@@ -67,6 +68,19 @@ For example:
 
 .PP
 Will include the cmu algorithm in subdirectories in the generated local_sim_<time> directory. There will be 10 subdirectories for each of the cmu, proposed (new), and PDGRL algorithms corresponding to each of the 10 runs for the algorithms.
+.RE
+
+.TP
+.BR --include_softmax=True/False
+Specify whether or not you want to simulate the softmax version of the proposed algorithm, which learns a random split between the queues instead of a fixed order. Defaults to False.
+
+.RS
+For example:
+.PP
+.B 	./local_sim.sh --num_runs=10 --include_softmax=True
+
+.PP
+Will run 10 seeds for each of the softmax, proposed (new), and PDGRL algorithms.
 .RE
 
 

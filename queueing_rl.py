@@ -24,6 +24,8 @@ num_workers = os.cpu_count()
 epsilon = 1 # Initial Exploration rate
 queue_is_initially_on = True
 BUFFER_SIZE_U = 20 # NOTE: if U is zero, the performance should be the same as LCQ
+TAU = 0.003 # softmax only, relative to Q: smaller = closer to a fixed order, larger = closer to an even split
+SOFTMAX_GAMMA = 0.99 # softmax only, the other algorithms use gamma
 
 # Connectivity
 # NOTE: Add to simulation data txt file
@@ -199,16 +201,75 @@ def choose_action(q, state, L, on, episode_number):
     return action
 
 ##########################################################################
+# Softmax, a version of NEW that learns a split (e.g. 80% queue 1, 20% queue 2) instead of a fixed
+# order. It has the same states as NEW, and each state has its own split.
+##########################################################################
+
+# Picks a queue at random, with probability proportional to exp(-(q - lowest q) / (TAU * lowest q)),
+# only considering queues that can be served. Called in every time slot. q only changes at the end of
+# an episode, so the probabilities are fixed within an episode.
+# weights is only passed in to reuse the same array, which is faster than creating one every time slot.
+# If no queue can be served, returns 0, since no action does anything
+@njit
+def softmax_action(q, state, L, on, episode_number, weights):
+    lowest_q = np.inf
+    for i in range(N_queue):
+        if can_serve(L, on, i):
+            lowest_q = min(lowest_q, q[state, i])
+
+    # Explore, or a queue hasn't been tried yet in this state: every queue is equally likely
+    explore = lowest_q == 0 or np.random.random() < compute_epsilon(episode_number)
+
+    # Each queue's slice of the wheel (0 if it can't be served)
+    total = 0.0
+    for i in range(N_queue):
+        weights[i] = 0.0
+        if can_serve(L, on, i):
+            weights[i] = 1.0 if explore else np.exp(-(q[state, i] - lowest_q) / (TAU * lowest_q))
+        total += weights[i]
+
+    # Spin once, and see which slice it lands on
+    spin = np.random.random() * total
+    for i in range(N_queue):
+        spin -= weights[i]
+        if spin < 0:
+            return i
+    return np.argmax(weights) # no queue can be served, or a tiny rounding error
+
+# Updates q at the end of an episode. A state can have several actions in the same episode, so each
+# (state, action) pair gets one update, using its average return G over the whole episode.
+@njit
+def softmax_update(q, n, r_k, softmax_state_k, softmax_action_k):
+    G_sum = np.zeros((NUM_STATES_NEW, N_queue))
+    G_count = np.zeros((NUM_STATES_NEW, N_queue))
+
+    G = 0.0
+    for k in range(K_time_slots - 1, -1, -1):
+        G = r_k[k] + SOFTMAX_GAMMA * G
+        state, action = softmax_state_k[k], softmax_action_k[k]
+        if state != -1:
+            G_sum[state, action] += G
+            G_count[state, action] += 1
+
+    for state in range(NUM_STATES_NEW):
+        for action in range(N_queue):
+            if G_count[state, action] > 0:
+                G_avg = G_sum[state, action] / G_count[state, action]
+                n[state, action] += 1
+                q[state, action] = (n[state, action] * q[state, action] + G_avg) / (n[state, action] + 1)
+
+##########################################################################
 # Simulation, used by every algorithm
 #
 # NEW and PDGRL only differ in their state index, and in PDGRL falling back to LCQ when a queue
 # exceeds U. CMU has nothing to learn, so it skips training and only runs the final episode.
+# SOFTMAX has the same states as NEW, but its own way to choose actions and update q (see above).
 #
 # Trains for num_episodes - 1 episodes of K_time_slots, then runs one final episode of KMAX time slots
 # with no learning or exploration. Returns the average total packets in the final episode.
 ##########################################################################
 
-NEW, PDGRL, CMU = 0, 1, 2
+NEW, PDGRL, CMU, SOFTMAX = 0, 1, 2, 3
 
 @njit
 def simulate(algo, lmbda, prob_success, prob_linked, seed):
@@ -223,6 +284,11 @@ def simulate(algo, lmbda, prob_success, prob_linked, seed):
     r_k = np.zeros(K_time_slots, dtype=np.int64)
     # the state, if time slot k was its first visit this episode and q should be updated, otherwise -1
     first_visit_k = np.zeros(K_time_slots, dtype=np.int64)
+
+    # Only used by SOFTMAX
+    softmax_state_k = np.zeros(K_time_slots, dtype=np.int64) # the state in time slot k, or -1 if no queue was served
+    softmax_action_k = np.zeros(K_time_slots, dtype=np.int64) # the queue served in time slot k
+    weights = np.zeros(N_queue)
 
     L = np.zeros(N_queue, dtype=np.int64)
     on = np.full(N_queue, queue_is_initially_on)
@@ -252,6 +318,8 @@ def simulate(algo, lmbda, prob_success, prob_linked, seed):
             is_first_visit = False
             if algo == CMU:
                 action = cmu_action(L, on, prob_success)
+            elif algo == SOFTMAX:
+                action = softmax_action(q, state, L, on, episode_number, weights)
             elif state == -1: # outside PDGRL's state space, i.e. exceeds U, take LCQ action
                 action = longest_connected_queue(L, on)
             else:
@@ -274,6 +342,9 @@ def simulate(algo, lmbda, prob_success, prob_linked, seed):
             else:
                 r_k[k] = total_packets
                 first_visit_k[k] = state if (is_first_visit and served) else -1
+                if algo == SOFTMAX:
+                    softmax_state_k[k] = state if served else -1
+                    softmax_action_k[k] = action
 
         if is_final:
             return final_total / KMAX
@@ -283,15 +354,18 @@ def simulate(algo, lmbda, prob_success, prob_linked, seed):
         ####################################
         # Go backwards to compute the return G of each time slot, and update q on first visits.
         # The action is fixed for the whole episode, so the first visit to a state is also the
-        # first visit to its (state, action) pair.
-        G = 0.0
-        for k in range(K_time_slots - 1, -1, -1):
-            G = r_k[k] + gamma * G
-            state = first_visit_k[k]
-            if state != -1:
-                action = pi[state]
-                n[state, action] += 1
-                q[state, action] = (n[state, action] * q[state, action] + G) / (n[state, action] + 1)
+        # first visit to its (state, action) pair. (SOFTMAX is different, see softmax_update.)
+        if algo == SOFTMAX:
+            softmax_update(q, n, r_k, softmax_state_k, softmax_action_k)
+        else:
+            G = 0.0
+            for k in range(K_time_slots - 1, -1, -1):
+                G = r_k[k] + gamma * G
+                state = first_visit_k[k]
+                if state != -1:
+                    action = pi[state]
+                    n[state, action] += 1
+                    q[state, action] = (n[state, action] * q[state, action] + G) / (n[state, action] + 1)
 
         ####################################
         # Step 6
@@ -309,6 +383,7 @@ def simulate(algo, lmbda, prob_success, prob_linked, seed):
 #       python3 queueing_rl.py --new
 #       python3 queueing_rl.py --pdgrl
 #       python3 queueing_rl.py --cmu
+#       python3 queueing_rl.py --softmax
 #
 #########################################################################
 
@@ -335,6 +410,12 @@ def worker_cmu(i, rho, numba_seed):
 
     return i, y
 
+def worker_softmax(i, rho, numba_seed):
+    lambda_current, prob_success_current = compute_lambda_prob_success(rho)
+    y = simulate(SOFTMAX, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
+
+    return i, y
+
 ##########################################################################
 # Run the chosen algorithm
 ##########################################################################
@@ -344,11 +425,12 @@ ALGORITHMS = {
     "new": (worker_new, "y_new"),
     "pdgrl": (worker_pdgrl, "y_pdgrl"),
     "cmu": (worker_cmu, "y_cmu"),
+    "softmax": (worker_softmax, "y_softmax"),
 }
 
 def main(algo, numba_seed):
     worker, y_key = ALGORITHMS[algo]
-    label = algo.upper() # "NEW", "PDGRL" or "CMU", used in output folder and file names
+    label = algo.upper() # "NEW", "PDGRL", "CMU" or "SOFTMAX", used in output folder and file names
 
     # Every file from this run goes in its own new folder
     output_folder = f"{label}_simulation_{simulation_start_time}"
@@ -364,6 +446,8 @@ def main(algo, numba_seed):
         file.write(f"BUFFER_SIZE_U = {BUFFER_SIZE_U}\n")
         file.write(f"C_WEIGHTS = {C_WEIGHTS}\n")
         file.write(f"gamma = {gamma}\n")
+        file.write(f"TAU = {TAU}\n")
+        file.write(f"SOFTMAX_GAMMA = {SOFTMAX_GAMMA}\n")
         file.write(f"initial_packets = {initial_packets}\n")
         file.write(f"time_slot_length = {time_slot_length}\n")
         file.write(f"num_workers = {num_workers}\n")
@@ -435,6 +519,7 @@ if __name__ == "__main__":
     group.add_argument("--new", dest="algo", action="store_const", const="new", help="run the new algorithm")
     group.add_argument("--pdgrl", dest="algo", action="store_const", const="pdgrl", help="run the PDGRL algorithm")
     group.add_argument("--cmu", dest="algo", action="store_const", const="cmu", help="run the cmu rule (no learning)")
+    group.add_argument("--softmax", dest="algo", action="store_const", const="softmax", help="run the softmax version of the new algorithm")
     parser.add_argument("--numba_seed", type=int, default=DEFAULT_NUMBA_SEED, help="random seed for the simulation, 0 or larger (default: %(default)s)")
     args = parser.parse_args()
     if args.numba_seed < 0:

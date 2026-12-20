@@ -56,7 +56,8 @@ These are the values set at the top of `queueing_rl.py`:
 | Time slots per training episode `K_time_slots` | 1,000 |
 | Time slots in the final (averaging) episode `KMAX` | 1,000,000 |
 | Buffer size `BUFFER_SIZE_U` (PDGRL only) | 20 by default; the poster's results use U = 1 and U = 1000 |
-| Discount factor `gamma` | 0.95 |
+| Discount factor `gamma` | 0.95 (`--softmax` uses `SOFTMAX_GAMMA` = 0.99) |
+| Softmax temperature `TAU` (`--softmax` only) | 0.003, relative to Q. Smaller is closer to a fixed order, larger is closer to an even split |
 
 `RHO_MAX` is the largest stable utilization. Links that go down reduce the load the server can handle: for every subset S of queues, Σρ<sub>i</sub> over S must stay below 1 − Π(1 − c<sub>i</sub>). It is 1 when every link is always on, as in the defaults above, and would be 0.98 with `VARIABLE_CONNECTIONS = True`.
 
@@ -93,13 +94,14 @@ pip install -r requirements.txt
 
 ### Choosing an algorithm
 
-The script contains three algorithms, and each run uses one of them. Choose it with a flag (exactly one is required):
+The script contains four algorithms, and each run uses one of them. Choose it with a flag (exactly one is required):
 
 | Flag | Algorithm |
 |---|---|
 | `--new` | The proposed algorithm |
 | `--pdgrl` | The PDGRL baseline |
 | `--cmu` | The cμ rule [2]: always serve the available queue with the highest service rate. It learns nothing, and is optimal when every link is always on |
+| `--softmax` | A version of the proposed algorithm that learns a random split between the queues (e.g. 80/20) instead of a fixed priority order. It sees the same 2<sup>N</sup> states |
 
 ### Random seed
 
@@ -122,12 +124,13 @@ With the defaults, a full sweep of one algorithm takes about 25 seconds on a 12-
 
 ### Running many seeds
 
-`local_sim.sh` runs the proposed algorithm and PDGRL for 20 seeds (1049, 1050, ...), one run after another. Change the number of seeds with `--num_runs`, and add the cμ rule with `--include_cmu=True` (it is off by default, since it is only known to be optimal when every link is always on):
+`local_sim.sh` runs the proposed algorithm and PDGRL for 20 seeds (1049, 1050, ...), one run after another. Change the number of seeds with `--num_runs`, and add the cμ rule with `--include_cmu=True` (it is off by default, since it is only known to be optimal when every link is always on) or the softmax version with `--include_softmax=True`:
 
 ```bash
 ./local_sim.sh
 ./local_sim.sh --num_runs=5
 ./local_sim.sh --include_cmu=True
+./local_sim.sh --include_softmax=True
 ```
 
 All the runs go in one new folder, `local_sim_<time>/`, along with a copy of the `queueing_rl.py` that produced them. With the defaults, 20 seeds take about 14 minutes on a 12-core machine.
@@ -172,14 +175,14 @@ NOTE: You will need a mamba environment that you name RL_queueing_env containing
 
 ### Outputs
 
-Each run creates its own folder in the working directory, `NEW_simulation_<time>/`, `PDGRL_simulation_<time>/` or `CMU_simulation_<time>/`, where `<time>` is the run's start time. It contains:
+Each run creates its own folder in the working directory, `NEW_simulation_<time>/`, `PDGRL_simulation_<time>/`, `CMU_simulation_<time>/` or `SOFTMAX_simulation_<time>/`, where `<time>` is the run's start time. It contains:
 
 | File | Contents |
 |---|---|
 | `simulation_data_<time>.txt` | Every parameter used for the run |
 | `checkpoint_<time>.npz` | Partial results, updated as each ρ finishes |
-| `NEW_<time>.npz` / `PDGRL_<time>.npz` / `CMU_<time>.npz` | Final ρ values and average backlog |
-| `NEW_<time>.xlsx` / `PDGRL_<time>.xlsx` / `CMU_<time>.xlsx` | The same results as a spreadsheet |
+| `NEW_<time>.npz` / `PDGRL_<time>.npz` / `CMU_<time>.npz` / `SOFTMAX_<time>.npz` | Final ρ values and average backlog |
+| `NEW_<time>.xlsx` / `PDGRL_<time>.xlsx` / `CMU_<time>.xlsx` / `SOFTMAX_<time>.xlsx` | The same results as a spreadsheet |
 
 ## Acknowledgments
 
