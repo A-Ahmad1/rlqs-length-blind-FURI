@@ -376,7 +376,7 @@ def main(algo, numba_seed):
 
         file.write(f"AVG_PROB_SUCCESS = {AVG_PROB_SUCCESS}\n")
         file.write(f"NUMBER_OF_RHO_VALS = {NUMBER_OF_RHO_VALS}\n")
-        file.write(f"MAX_LOAD = {MAX_LOAD}\n")
+        #file.write(f"MAX_LOAD = {MAX_LOAD}\n")
         file.write(f"RHO_VALS = {[f'{x:.3f}' for x in RHO_VALS]}\n")
 
         file.write(f"PREDETERMINED_PROB_SUCCESS_RET = {PREDETERMINED_PROB_SUCCESS_RET} \n")
