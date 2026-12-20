@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs --new and --pdgrl for several seeds, one run after another.
+# Runs --new, --pdgrl and --cmu for several seeds, one run after another.
 # Everything goes in a new folder next to this script: local_sim_<time>/
 #
 # Usage:
@@ -41,7 +41,7 @@ cd "$OUTPUT_FOLDER"
 echo "Saving to $OUTPUT_FOLDER"
 for ((run = 1; run <= NUM_RUNS; run++)); do
     seed=$((FIRST_SEED + run - 1))
-    for algo in new pdgrl; do
+    for algo in new pdgrl cmu; do
         echo "Run $run/$NUM_RUNS: --$algo, seed $seed"
         python3 queueing_rl.py --$algo --numba_seed=$seed
     done

@@ -49,16 +49,16 @@ These are the values set at the top of `queueing_rl.py`:
 | Number of queues `N_queue` | 2 |
 | Service success probabilities | p = [0.9, 0.1] |
 | Load split across queues `RHO_EACH` | [0.8, 0.2] |
-| Random link connectivity `VARIABLE_CONNECTIONS` | True |
-| Link uptimes `PROB_LINKED` | c = [0.9, 0.8] |
-| Utilization sweep `RHO_VALS` | 100 values from 0.10 to 0.95 × `RHO_MAX` |
+| Random link connectivity `VARIABLE_CONNECTIONS` | False |
+| Link uptimes `PROB_LINKED` (only used if `VARIABLE_CONNECTIONS` is True) | c = [0.9, 0.8] |
+| Utilization sweep `RHO_VALS` | 100 values from 0.10 to 0.85 × `RHO_MAX` (set by `MAX_LOAD`) |
 | Training episodes `num_episodes` | 20,000 |
 | Time slots per training episode `K_time_slots` | 1,000 |
 | Time slots in the final (averaging) episode `KMAX` | 1,000,000 |
-| Buffer size `BUFFER_SIZE_U` (PDGRL only) | 100 by default; the poster's results use U = 1 and U = 1000 |
+| Buffer size `BUFFER_SIZE_U` (PDGRL only) | 20 by default; the poster's results use U = 1 and U = 1000 |
 | Discount factor `gamma` | 0.95 |
 
-`RHO_MAX` is the largest stable utilization. Links that go down reduce the load the server can handle: for every subset S of queues, Σρ<sub>i</sub> over S must stay below 1 − Π(1 − c<sub>i</sub>). It is 0.98 for the defaults above, and 1 when every link is always on.
+`RHO_MAX` is the largest stable utilization. Links that go down reduce the load the server can handle: for every subset S of queues, Σρ<sub>i</sub> over S must stay below 1 − Π(1 − c<sub>i</sub>). It is 1 when every link is always on, as in the defaults above, and would be 0.98 with `VARIABLE_CONNECTIONS = True`.
 
 Each ρ value is independent, so the sweep runs in parallel with `concurrent.futures.ProcessPoolExecutor`, one ρ per CPU core.
 
@@ -91,12 +91,13 @@ pip install -r requirements.txt
 
 ### Choosing an algorithm
 
-The script contains both algorithms, and each run uses one of them. Choose it with a flag (exactly one is required):
+The script contains three algorithms, and each run uses one of them. Choose it with a flag (exactly one is required):
 
 | Flag | Algorithm |
 |---|---|
 | `--new` | The proposed algorithm |
 | `--pdgrl` | The PDGRL baseline |
+| `--cmu` | The cμ rule [2]: always serve the available queue with the highest service rate. It learns nothing, and is optimal when every link is always on |
 
 ### Random seed
 
@@ -119,18 +120,18 @@ With the defaults, a full sweep of one algorithm takes about 25 seconds on a 12-
 
 ### Running many seeds
 
-`local_sim.sh` runs both algorithms for 20 seeds (1049, 1050, ...), one run after another. Change the number of seeds with `--num_runs`:
+`local_sim.sh` runs all three algorithms for 20 seeds (1049, 1050, ...), one run after another. Change the number of seeds with `--num_runs`:
 
 ```bash
 ./local_sim.sh
 ./local_sim.sh --num_runs=5
 ```
 
-All the runs go in one new folder, `local_sim_<time>/`, along with a copy of the `queueing_rl.py` that produced them. With the defaults, 20 seeds take about 16 minutes on a 12-core machine.
+All the runs go in one new folder, `local_sim_<time>/`, along with a copy of the `queueing_rl.py` that produced them. With the defaults, 20 seeds take about 14 minutes on a 12-core machine.
 
 ### Plotting the results
 
-`analysis.ipynb` plots the average total packets against ρ for both algorithms, averaged over the seeds of a `local_sim.sh` run. By default it uses the newest `local_sim_<time>/` folder and shows 95% confidence intervals as error bars. Set `SIM_FOLDER` and `ERROR_BARS` in the first code cell to change that. The plots and a table of the values are saved in the simulation folder.
+`analysis.ipynb` plots the average total packets against ρ for every algorithm, averaged over the seeds of a `local_sim.sh` run. It also plots how far each learned policy is from the cμ rule. By default it uses the newest `local_sim_<time>/` folder and shows 95% confidence intervals as error bars. Set `SIM_FOLDER` and `ERROR_BARS` in the first code cell to change that. The plots and a table of the values are saved in the simulation folder.
 
 ### Running on an HPC cluster (Slurm)
 
@@ -162,14 +163,14 @@ NOTE: You will need a mamba environment that you name RL_queueing_env containing
 
 ### Outputs
 
-Each run creates its own folder in the working directory, `NEW_simulation_<time>/` or `PDGRL_simulation_<time>/`, where `<time>` is the run's start time. It contains:
+Each run creates its own folder in the working directory, `NEW_simulation_<time>/`, `PDGRL_simulation_<time>/` or `CMU_simulation_<time>/`, where `<time>` is the run's start time. It contains:
 
 | File | Contents |
 |---|---|
 | `simulation_data_<time>.txt` | Every parameter used for the run |
 | `checkpoint_<time>.npz` | Partial results, updated as each ρ finishes |
-| `PDGRL_<time>.npz` / `NEW_<time>.npz` | Final ρ values and average backlog |
-| `PDGRL_<time>.xlsx` / `NEW_<time>.xlsx` | The same results as a spreadsheet |
+| `NEW_<time>.npz` / `PDGRL_<time>.npz` / `CMU_<time>.npz` | Final ρ values and average backlog |
+| `NEW_<time>.xlsx` / `PDGRL_<time>.xlsx` / `CMU_<time>.xlsx` | The same results as a spreadsheet |
 
 ## Acknowledgments
 

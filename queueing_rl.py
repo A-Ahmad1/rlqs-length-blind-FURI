@@ -23,11 +23,11 @@ time_slot_length = 1
 num_workers = os.cpu_count()
 epsilon = 1 # Initial Exploration rate
 queue_is_initially_on = True
-BUFFER_SIZE_U = 100 # NOTE: if U is zero, the performance should be the same as LCQ
+BUFFER_SIZE_U = 20 # NOTE: if U is zero, the performance should be the same as LCQ
 
 # Connectivity
 # NOTE: Add to simulation data txt file
-VARIABLE_CONNECTIONS = True # if False, every link is always on
+VARIABLE_CONNECTIONS = False # if False, every link is always on
 # Uptime of each link: the fraction of time slots it is ON (0.5 = on half the time).
 # The RL agent sees the on/off status before acting, unlike prob_success, which is a hidden coinflip.
 PROB_LINKED = np.array([0.9, 0.8]) # one value per queue, ignored if VARIABLE_CONNECTIONS is False
@@ -62,7 +62,7 @@ def compute_rho_max():
     return np.min((1 - np.cumprod(1 - uptime[order])) / np.cumsum(share[order]))
 
 RHO_MAX = compute_rho_max()
-RHO_VALS = list(np.linspace(0.1, 0.95 * RHO_MAX, NUMBER_OF_RHO_VALS))
+RHO_VALS = list(np.linspace(0.1, RHO_MAX, NUMBER_OF_RHO_VALS))
 
 def compute_lambda_prob_success(rho):
 
@@ -147,6 +147,23 @@ def longest_connected_queue(L, on):
 
     return action
 
+# The cmu rule: of the queues that can be served, pick the one with the highest (cost weight * service rate).
+# Nothing is learned. With every link always on, this minimizes the average total packets, so it is
+# the known optimum that the learned policies are compared to. With links that go down, it may not be.
+# NOTE: "c" is the cost weight, not the link uptime. The cost (r_k) counts every packet equally, so
+#       keep C_WEIGHTS at 1 for a fair comparison.
+# If no queue can be served, returns 0, since no action does anything
+@njit
+def cmu_action(L, on, prob_success):
+    action = 0
+    highest = -np.inf
+    for i in range(N_queue):
+        if can_serve(L, on, i) and C_WEIGHTS[i] * prob_success[i] > highest:
+            highest = C_WEIGHTS[i] * prob_success[i]
+            action = i
+
+    return action
+
 # Epsilon-greedy action for one state, only considering queues that can be served.
 # Called the first time the state is visited in an episode. q only changes at the end of an episode,
 # so this is equivalent to choosing an action for every state before the episode starts.
@@ -182,20 +199,22 @@ def choose_action(q, state, L, on, episode_number):
     return action
 
 ##########################################################################
-# Simulation, used by both algorithms
+# Simulation, used by every algorithm
 #
-# The algorithms only differ in their state index, and in PDGRL falling back to LCQ when a queue
-# exceeds U.
+# NEW and PDGRL only differ in their state index, and in PDGRL falling back to LCQ when a queue
+# exceeds U. CMU has nothing to learn, so it skips training and only runs the final episode.
 #
 # Trains for num_episodes - 1 episodes of K_time_slots, then runs one final episode of KMAX time slots
 # with no learning or exploration. Returns the average total packets in the final episode.
 ##########################################################################
 
+NEW, PDGRL, CMU = 0, 1, 2
+
 @njit
-def simulate(is_pdgrl, lmbda, prob_success, prob_linked, seed):
+def simulate(algo, lmbda, prob_success, prob_linked, seed):
     np.random.seed(seed) # numba has its own random generator, separate from numpy's
 
-    num_states = NUM_STATES_PDGRL if is_pdgrl else NUM_STATES_NEW
+    num_states = NUM_STATES_PDGRL if algo == PDGRL else NUM_STATES_NEW
     q = np.zeros((num_states, N_queue))
     n = np.zeros((num_states, N_queue), dtype=np.int64)
     pi = np.zeros(num_states, dtype=np.int64)
@@ -208,7 +227,8 @@ def simulate(is_pdgrl, lmbda, prob_success, prob_linked, seed):
     L = np.zeros(N_queue, dtype=np.int64)
     on = np.full(N_queue, queue_is_initially_on)
 
-    for episode_number in range(num_episodes):
+    first_episode = num_episodes - 1 if algo == CMU else 0
+    for episode_number in range(first_episode, num_episodes):
         is_final = (episode_number == num_episodes - 1)
         curr_K_time_slots = KMAX if is_final else K_time_slots
         final_total = 0
@@ -226,11 +246,13 @@ def simulate(is_pdgrl, lmbda, prob_success, prob_linked, seed):
                 on[i] = (np.random.random() < prob_linked[i]) if VARIABLE_CONNECTIONS else True
 
             # 2. See what the state is after arrivals
-            state = PDGRL_state_to_index_global(L, on) if is_pdgrl else state_to_index_global(L, on)
+            state = PDGRL_state_to_index_global(L, on) if algo == PDGRL else state_to_index_global(L, on)
 
             # 3. CHOOSE and ACT (Process)
             is_first_visit = False
-            if state == -1: # outside PDGRL's state space, i.e. exceeds U, take LCQ action
+            if algo == CMU:
+                action = cmu_action(L, on, prob_success)
+            elif state == -1: # outside PDGRL's state space, i.e. exceeds U, take LCQ action
                 action = longest_connected_queue(L, on)
             else:
                 # First visit this episode: choose an action, then keep it for the rest of the episode
@@ -286,6 +308,7 @@ def simulate(is_pdgrl, lmbda, prob_success, prob_linked, seed):
 # NOTE: PICK AN ALGORITHM FROM THE COMMAND LINE, ONE PER RUN:
 #       python3 queueing_rl.py --new
 #       python3 queueing_rl.py --pdgrl
+#       python3 queueing_rl.py --cmu
 #
 #########################################################################
 
@@ -296,13 +319,19 @@ def compute_rho_seed(numba_seed, i):
 
 def worker_new(i, rho, numba_seed):
     lambda_current, prob_success_current = compute_lambda_prob_success(rho)
-    y = simulate(False, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
+    y = simulate(NEW, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
 
     return i, y
 
 def worker_pdgrl(i, rho, numba_seed):
     lambda_current, prob_success_current = compute_lambda_prob_success(rho)
-    y = simulate(True, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
+    y = simulate(PDGRL, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
+
+    return i, y
+
+def worker_cmu(i, rho, numba_seed):
+    lambda_current, prob_success_current = compute_lambda_prob_success(rho)
+    y = simulate(CMU, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
 
     return i, y
 
@@ -314,11 +343,12 @@ def worker_pdgrl(i, rho, numba_seed):
 ALGORITHMS = {
     "new": (worker_new, "y_new"),
     "pdgrl": (worker_pdgrl, "y_pdgrl"),
+    "cmu": (worker_cmu, "y_cmu"),
 }
 
 def main(algo, numba_seed):
     worker, y_key = ALGORITHMS[algo]
-    label = algo.upper() # "NEW" or "PDGRL", used in output folder and file names
+    label = algo.upper() # "NEW", "PDGRL" or "CMU", used in output folder and file names
 
     # Every file from this run goes in its own new folder
     output_folder = f"{label}_simulation_{simulation_start_time}"
@@ -346,6 +376,7 @@ def main(algo, numba_seed):
 
         file.write(f"AVG_PROB_SUCCESS = {AVG_PROB_SUCCESS}\n")
         file.write(f"NUMBER_OF_RHO_VALS = {NUMBER_OF_RHO_VALS}\n")
+        file.write(f"MAX_LOAD = {MAX_LOAD}\n")
         file.write(f"RHO_VALS = {[f'{x:.3f}' for x in RHO_VALS]}\n")
 
         file.write(f"PREDETERMINED_PROB_SUCCESS_RET = {PREDETERMINED_PROB_SUCCESS_RET} \n")
@@ -403,6 +434,7 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--new", dest="algo", action="store_const", const="new", help="run the new algorithm")
     group.add_argument("--pdgrl", dest="algo", action="store_const", const="pdgrl", help="run the PDGRL algorithm")
+    group.add_argument("--cmu", dest="algo", action="store_const", const="cmu", help="run the cmu rule (no learning)")
     parser.add_argument("--numba_seed", type=int, default=DEFAULT_NUMBA_SEED, help="random seed for the simulation, 0 or larger (default: %(default)s)")
     args = parser.parse_args()
     if args.numba_seed < 0:

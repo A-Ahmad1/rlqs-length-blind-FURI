@@ -10,6 +10,7 @@ venv/
 /local_sim_*/
 /NEW_simulation_*/
 /PDGRL_simulation_*/
+/CMU_simulation_*/
 /simulation_data_*.txt
 /checkpoint_*.npz
 /PDGRL_*.npz
