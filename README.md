@@ -65,7 +65,7 @@ Each ρ value is independent, so the sweep runs in parallel with `concurrent.fut
 
 ## Results
 
-The baseline results from this branch, comparing the cμ rule, PDGRL and the proposed algorithm, are in [RESULTS.md](RESULTS.md). The rest of this section is about the earlier poster results.
+The results from this branch are in [RESULTS.md](RESULTS.md): a baseline against the cμ rule, the 8/9 stability limit when links vary, and the softmax version that goes past it. The rest of this section is about the earlier poster results.
 
 These results are for links that are always on.
 

@@ -140,6 +140,55 @@ The cμ rule is left out because it is only known to be optimal when every link 
 
 Set the parameters above in `queueing_rl.py`, run `./local_sim.sh`, then run all the cells of `analysis.ipynb`.
 
+## 3. Softmax: going past 8/9 without seeing queue lengths
+
+**Learning a random split instead of a fixed order keeps the proposed algorithm stable well past 8/9 of capacity.** The softmax version still sees only one bit per queue. At 98% of capacity it averages 76 packets, compared with 40 for PDGRL and about 23,800 for the fixed order.
+
+![Average total packets vs. ρ for PDGRL, the proposed algorithm and its softmax version, on a log scale](results/softmax_backlog_vs_rho_log.png)
+
+*Average total packets in the system vs. utilization ρ, on a log scale. Each curve is the average of 20 seeds, and the error bars are 95% confidence intervals. "Proposed" is the fixed-order algorithm from section 2, with the same parameters and seeds.*
+
+### How it works
+
+When both queues can be served, the fixed-order version always picks the one with the lowest Q (expected backlog). The softmax version draws a queue at random in every time slot, with probability
+
+> P(i) ∝ exp(−(Q<sub>i</sub> − Q<sub>min</sub>) / (τ Q<sub>min</sub>))
+
+so it can learn a split such as 50/50 or 80/20. This helps because a fixed order always makes the same queue wait, while a split shares the service between them. It is trained with the same random choices that it uses in the final episode.
+
+### Softmax vs. PDGRL
+
+![Average total packets vs. ρ for PDGRL and the softmax version, on a regular scale](results/softmax_vs_pdgrl.png)
+
+*PDGRL and the softmax version only, on a regular scale. The point at full capacity (ρ = 0.75) is left out, because no scheduler is stable there and its value depends on how long the simulation runs.*
+
+- **Both stay low past 8/9 of capacity.** At ρ = 0.671, just above the fixed order's limit, softmax averages 9.6 packets and PDGRL 7.4.
+- **Not seeing queue lengths still has a cost.** Softmax's backlog is within 5% of PDGRL's up to ρ ≈ 0.38, 11% higher at ρ = 0.49, 31% higher at ρ = 0.671, and 89% higher at ρ = 0.737.
+- **Results vary more very close to capacity.** At ρ = 0.743, softmax averages 198 packets, but one seed reached 692. The split has to be almost exactly right at that load, so small learning errors matter.
+
+| ρ | Share of capacity | PDGRL (U = 20) | Proposed (softmax) | Proposed (fixed order) |
+|---|---|---|---|---|
+| 0.198 | 26.5% | 0.325 ± 0.001 | 0.330 ± 0.001 | 0.329 ± 0.001 |
+| 0.297 | 39.6% | 0.612 ± 0.001 | 0.629 ± 0.002 | 0.632 ± 0.001 |
+| 0.428 | 57.1% | 1.27 ± 0.01 | 1.354 ± 0.004 | 1.39 ± 0.01 |
+| 0.560 | 74.6% | 2.77 ± 0.01 | 3.16 ± 0.01 | 3.79 ± 0.02 |
+| 0.625 | 83.4% | 4.56 ± 0.04 | 5.55 ± 0.04 | 10.1 ± 0.1 |
+| 0.665 | 88.6% | 6.84 ± 0.05 | 8.81 ± 0.07 | 163 ± 25 |
+| 0.671 | 89.5% | 7.37 ± 0.06 | 9.62 ± 0.08 | 1,630 ± 248 |
+| 0.704 | 93.9% | 12.5 ± 0.1 | 17.6 ± 0.3 | 12,678 ± 254 |
+| 0.737 | 98.2% | 40.2 ± 1.4 | 75.9 ± 9.5 | 23,821 ± 172 |
+| 0.743 | 99.1% | 80.2 ± 7.1 | 198 ± 57 | 26,029 ± 163 |
+
+*Average total packets, ± the 95% confidence interval.*
+
+### Limitation
+
+Two identical queues are the easiest case for a split, because the ideal one is 50/50. A scheduler that flips a fair coin would also reach full capacity here. Unequal loads or service probabilities are needed to show that the learned split adapts to the system.
+
+### Parameters and reproducing it
+
+The parameters are the same as in section 2. The softmax version also uses `TAU` = 0.003 and `SOFTMAX_GAMMA` = 0.99. Run `./local_sim.sh --include_algos=new,pdgrl,softmax`, then run all the cells of `analysis.ipynb`.
+
 ## References
 
 1. B. Liu, Q. Xie, and E. Modiano, "Reinforcement learning for optimal control of queueing systems," *2019 57th Annual Allerton Conference on Communication, Control, and Computing (Allerton)*, 2019, pp. 663–670.
