@@ -12,6 +12,7 @@ venv/
 /PDGRL_simulation_*/
 /CMU_simulation_*/
 /SOFTMAX_simulation_*/
+/COIN_simulation_*/
 /simulation_data_*.txt
 /checkpoint_*.npz
 /PDGRL_*.npz

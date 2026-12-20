@@ -12,7 +12,7 @@ set -e # stop if a run fails
 
 NUM_RUNS=20
 INCLUDE_ALGOS=new,pdgrl
-VALID_ALGOS="new pdgrl cmu softmax" # the flags of queueing_rl.py, without the --
+VALID_ALGOS="new pdgrl cmu softmax coin" # the flags of queueing_rl.py, without the --
 FIRST_SEED=1049 # default, the seeds are FIRST_SEED, FIRST_SEED + 1, ...
 
 usage() {

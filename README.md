@@ -94,7 +94,7 @@ pip install -r requirements.txt
 
 ### Choosing an algorithm
 
-The script contains four algorithms, and each run uses one of them. Choose it with a flag (exactly one is required):
+The script contains five algorithms, and each run uses one of them. Choose it with a flag (exactly one is required):
 
 | Flag | Algorithm |
 |---|---|
@@ -102,6 +102,7 @@ The script contains four algorithms, and each run uses one of them. Choose it wi
 | `--pdgrl` | The PDGRL baseline |
 | `--cmu` | The cμ rule [2]: always serve the available queue with the highest service rate. It learns nothing, and is optimal when every link is always on |
 | `--softmax` | A version of the proposed algorithm that learns a random split between the queues (e.g. 80/20) instead of a fixed priority order. It sees the same 2<sup>N</sup> states |
+| `--coin` | A coin flip: picks evenly at random among the available queues. It learns nothing, so it shows whether a learned split is better than a random one |
 
 ### Random seed
 
@@ -124,7 +125,7 @@ With the defaults, a full sweep of one algorithm takes about 25 seconds on a 12-
 
 ### Running many seeds
 
-`local_sim.sh` runs the proposed algorithm and PDGRL for 20 seeds (1049, 1050, ...), one run after another. Change the number of seeds with `--num_runs`, and choose the algorithms with `--include_algos`, a comma-separated list (no spaces) of `new`, `pdgrl`, `cmu` and `softmax`:
+`local_sim.sh` runs the proposed algorithm and PDGRL for 20 seeds (1049, 1050, ...), one run after another. Change the number of seeds with `--num_runs`, and choose the algorithms with `--include_algos`, a comma-separated list (no spaces) of `new`, `pdgrl`, `cmu`, `softmax` and `coin`:
 
 ```bash
 ./local_sim.sh
@@ -174,14 +175,14 @@ NOTE: You will need a mamba environment that you name RL_queueing_env containing
 
 ### Outputs
 
-Each run creates its own folder in the working directory, `NEW_simulation_<time>/`, `PDGRL_simulation_<time>/`, `CMU_simulation_<time>/` or `SOFTMAX_simulation_<time>/`, where `<time>` is the run's start time. It contains:
+Each run creates its own folder in the working directory, `NEW_simulation_<time>/`, `PDGRL_simulation_<time>/`, `CMU_simulation_<time>/`, `SOFTMAX_simulation_<time>/` or `COIN_simulation_<time>/`, where `<time>` is the run's start time. It contains:
 
 | File | Contents |
 |---|---|
 | `simulation_data_<time>.txt` | Every parameter used for the run |
 | `checkpoint_<time>.npz` | Partial results, updated as each ρ finishes |
-| `NEW_<time>.npz` / `PDGRL_<time>.npz` / `CMU_<time>.npz` / `SOFTMAX_<time>.npz` | Final ρ values and average backlog |
-| `NEW_<time>.xlsx` / `PDGRL_<time>.xlsx` / `CMU_<time>.xlsx` / `SOFTMAX_<time>.xlsx` | The same results as a spreadsheet |
+| `NEW_<time>.npz` / `PDGRL_<time>.npz` / `CMU_<time>.npz` / `SOFTMAX_<time>.npz` / `COIN_<time>.npz` | Final ρ values and average backlog |
+| `NEW_<time>.xlsx` / `PDGRL_<time>.xlsx` / `CMU_<time>.xlsx` / `SOFTMAX_<time>.xlsx` / `COIN_<time>.xlsx` | The same results as a spreadsheet |
 
 ## Acknowledgments
 

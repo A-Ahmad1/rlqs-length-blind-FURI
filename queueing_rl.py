@@ -166,6 +166,15 @@ def cmu_action(L, on, prob_success):
 
     return action
 
+# Coin flip: picks evenly among the queues that can be served. Nothing is learned.
+# If no queue can be served, returns 0, since no action does anything
+@njit
+def coin_action(L, on):
+    available = [i for i in range(N_queue) if can_serve(L, on, i)]
+    if len(available) == 0:
+        return 0
+    return available[np.random.randint(len(available))]
+
 # Epsilon-greedy action for one state, only considering queues that can be served.
 # Called the first time the state is visited in an episode. q only changes at the end of an episode,
 # so this is equivalent to choosing an action for every state before the episode starts.
@@ -262,14 +271,14 @@ def softmax_update(q, n, r_k, softmax_state_k, softmax_action_k):
 # Simulation, used by every algorithm
 #
 # NEW and PDGRL only differ in their state index, and in PDGRL falling back to LCQ when a queue
-# exceeds U. CMU has nothing to learn, so it skips training and only runs the final episode.
+# exceeds U. CMU and COIN have nothing to learn, so they skip training and only run the final episode.
 # SOFTMAX has the same states as NEW, but its own way to choose actions and update q (see above).
 #
 # Trains for num_episodes - 1 episodes of K_time_slots, then runs one final episode of KMAX time slots
 # with no learning or exploration. Returns the average total packets in the final episode.
 ##########################################################################
 
-NEW, PDGRL, CMU, SOFTMAX = 0, 1, 2, 3
+NEW, PDGRL, CMU, SOFTMAX, COIN = 0, 1, 2, 3, 4
 
 @njit
 def simulate(algo, lmbda, prob_success, prob_linked, seed):
@@ -293,7 +302,7 @@ def simulate(algo, lmbda, prob_success, prob_linked, seed):
     L = np.zeros(N_queue, dtype=np.int64)
     on = np.full(N_queue, queue_is_initially_on)
 
-    first_episode = num_episodes - 1 if algo == CMU else 0
+    first_episode = num_episodes - 1 if algo == CMU or algo == COIN else 0
     for episode_number in range(first_episode, num_episodes):
         is_final = (episode_number == num_episodes - 1)
         curr_K_time_slots = KMAX if is_final else K_time_slots
@@ -320,6 +329,8 @@ def simulate(algo, lmbda, prob_success, prob_linked, seed):
                 action = cmu_action(L, on, prob_success)
             elif algo == SOFTMAX:
                 action = softmax_action(q, state, L, on, episode_number, weights)
+            elif algo == COIN:
+                action = coin_action(L, on)
             elif state == -1: # outside PDGRL's state space, i.e. exceeds U, take LCQ action
                 action = longest_connected_queue(L, on)
             else:
@@ -384,6 +395,7 @@ def simulate(algo, lmbda, prob_success, prob_linked, seed):
 #       python3 queueing_rl.py --pdgrl
 #       python3 queueing_rl.py --cmu
 #       python3 queueing_rl.py --softmax
+#       python3 queueing_rl.py --coin
 #
 #########################################################################
 
@@ -416,6 +428,12 @@ def worker_softmax(i, rho, numba_seed):
 
     return i, y
 
+def worker_coin(i, rho, numba_seed):
+    lambda_current, prob_success_current = compute_lambda_prob_success(rho)
+    y = simulate(COIN, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
+
+    return i, y
+
 ##########################################################################
 # Run the chosen algorithm
 ##########################################################################
@@ -426,11 +444,12 @@ ALGORITHMS = {
     "pdgrl": (worker_pdgrl, "y_pdgrl"),
     "cmu": (worker_cmu, "y_cmu"),
     "softmax": (worker_softmax, "y_softmax"),
+    "coin": (worker_coin, "y_coin"),
 }
 
 def main(algo, numba_seed):
     worker, y_key = ALGORITHMS[algo]
-    label = algo.upper() # "NEW", "PDGRL", "CMU" or "SOFTMAX", used in output folder and file names
+    label = algo.upper() # "NEW", "PDGRL", "CMU", "SOFTMAX" or "COIN", used in output folder and file names
 
     # Every file from this run goes in its own new folder
     output_folder = f"{label}_simulation_{simulation_start_time}"
@@ -520,6 +539,7 @@ if __name__ == "__main__":
     group.add_argument("--pdgrl", dest="algo", action="store_const", const="pdgrl", help="run the PDGRL algorithm")
     group.add_argument("--cmu", dest="algo", action="store_const", const="cmu", help="run the cmu rule (no learning)")
     group.add_argument("--softmax", dest="algo", action="store_const", const="softmax", help="run the softmax version of the new algorithm")
+    group.add_argument("--coin", dest="algo", action="store_const", const="coin", help="pick evenly at random among the available queues (no learning)")
     parser.add_argument("--numba_seed", type=int, default=DEFAULT_NUMBA_SEED, help="random seed for the simulation, 0 or larger (default: %(default)s)")
     args = parser.parse_args()
     if args.numba_seed < 0:

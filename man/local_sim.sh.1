@@ -20,7 +20,7 @@ Stores the data in a new directory named local_sim_<time>, and subdirectories co
 .PP
 Each directory contains a checkpoint npz, which stores data as the simulation goes along, so your data is not lost on failure.
 .PP
-Also contains the full data, stored upon simulation completion in <NEW/PDGRL/CMU/SOFTMAX>_<time>.<npz/xlsx>.
+Also contains the full data, stored upon simulation completion in <NEW/PDGRL/CMU/SOFTMAX/COIN>_<time>.<npz/xlsx>.
 .PP
 The simulation parameters are stored in simulation_data_<time>.txt for that particular simulation.
 .PP
@@ -58,7 +58,7 @@ Will run seeds 2000 to 2004 for each of the proposed and PDGRL algorithms.
 
 .TP
 .BR --include_algos=ALGO,ALGO,...
-Specify which algorithms you want to simulate, separated by commas with no spaces. Choose from new (proposed), pdgrl, cmu, and softmax (the proposed algorithm, but learning a random split between the queues instead of a fixed order). Defaults to new,pdgrl.
+Specify which algorithms you want to simulate, separated by commas with no spaces. Choose from new (proposed), pdgrl, cmu, softmax (the proposed algorithm, but learning a random split between the queues instead of a fixed order), and coin (picks evenly at random, learns nothing). Defaults to new,pdgrl.
 
 .RS
 For example:
