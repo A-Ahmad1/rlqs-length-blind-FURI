@@ -23,3 +23,6 @@ slurm-*.err
 .idea/
 *.swp
 .DS_Store
+
+# Linter
+.ruff_cache/
