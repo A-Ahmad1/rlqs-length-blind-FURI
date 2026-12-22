@@ -187,7 +187,7 @@ It saves these files in `local_sim_<time>/visualizations/`, replacing the ones f
 | `backlog.png` | Average total packets vs. ρ |
 | `backlog_log.png` | The same, on a log scale |
 | `backlog_detailed.png`, `backlog_log_detailed.png` | The same two plots, with lines at 8/9 of capacity and at full capacity, and shading where the proposed algorithm is unstable. Only for 2 queues with links that vary |
-| `queue_backlog.png`, `queue_backlog_log.png` | The average packets in each queue vs. ρ, with one panel per algorithm. Skipped for runs that don't have `queue_packets_vs_rho.csv` |
+| `queue_backlog.png`, `queue_backlog_log.png` | The average packets in each queue vs. ρ, with one panel per algorithm |
 | `difference_from_pdgrl.png` | How far each algorithm is from PDGRL, in % |
 | `table.csv` | The averages and error bars at every ρ |
 
