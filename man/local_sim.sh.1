@@ -12,6 +12,8 @@ local_sim.sh \- Run a local simulation (i.e. no slurm job calls) for queueing_rl
 .RI [ --include_algos =ALGO,ALGO,... ]
 .RI [ --system_params =FILE ]
 .RI [ --learning_params =FILE ]
+.RI [ --store_qtable =ON|OFF ]
+.RB [ --yes ]
 
 
 .SH DESCRIPTION
@@ -20,9 +22,13 @@ Runs the chosen algorithms (default proposed and PDGRL) for the specified number
 .PP
 Stores the data in a new directory named local_sim_<time>, and subdirectories corresponding to the particular simulations.
 .PP
-Each directory contains a checkpoint.npz while the simulation runs, which stores data as the simulation goes along, so your data is not lost on failure. It is deleted once the simulation completes.
+Each directory contains a checkpoint.npz while the simulation runs, which stores data as the simulation goes along, so your data is not lost on failure. 
 .PP
-Also contains the full data, stored upon simulation completion in packets_vs_rho.csv (total packets) and queue_packets_vs_rho.csv (packets in each queue).
+The checkpoint.npz file is deleted once the simulation completes.
+.PP
+Each directory also contains the full data, stored upon simulation completion in packets_vs_rho.csv (total packets) and queue_packets_vs_rho.csv (packets in each queue). 
+.PP
+With --store_qtable=ON, the new and softmax runs also store q_table_vs_rho.csv (the learned q-table and visit counts).
 .PP
 The simulation parameters are stored in simulation_params.txt for that particular simulation.
 .PP
@@ -96,6 +102,23 @@ For example:
 .PP
 Will run with TAU = 0.001, and every other setting at its default.
 .RE
+
+
+.TP
+.BR --store_qtable=ON|OFF
+Also save the learned q-table and visit counts (n-table) of the new and softmax algorithms in q_table_vs_rho.csv, with one row per rho and state. Defaults to OFF. Other algorithms don't store them, and a NOTE says so for each one that was selected.
+
+.RS
+The table has 2^N states for N queues, so its size doubles with every queue. With more than 10 queues, local_sim.sh prints a WARNING and asks y/N before running anything (Enter means no).
+.PP
+For example:
+.PP
+.B 	./local_sim.sh --include_algos=new,softmax --store_qtable=ON
+.RE
+
+.TP
+.BR --yes
+Answer yes to every question instead of asking, e.g. the WARNING for --store_qtable=ON with more than 10 queues. Useful for scripts, or runs with no keyboard. Does nothing if there is no question to answer.
 
 
 .SH AUTHOR

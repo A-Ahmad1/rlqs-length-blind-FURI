@@ -9,6 +9,8 @@
 #     ./local_sim.sh --include_algos=new,pdgrl,softmax    (choose the algorithms, no spaces)
 #     ./local_sim.sh --system_params=<file.yaml>          (the queueing system, see params/system/)
 #     ./local_sim.sh --learning_params=<file.yaml>        (the learning settings, see params/learning/)
+#     ./local_sim.sh --store_qtable=ON                    (also save the q-table of new and softmax)
+#     ./local_sim.sh --yes                                (answer yes to every question, for scripts and GUIs)
 
 set -e # stop if a run fails
 
@@ -18,9 +20,11 @@ SYSTEM_PARAMS=""   # no file = the defaults in load_params.py
 LEARNING_PARAMS=""
 VALID_ALGOS="new pdgrl cmu softmax coin" # the flags of queueing_rl.py, without the --
 FIRST_SEED=1049 # default, the seeds are FIRST_SEED, FIRST_SEED + 1, ...
+STORE_QTABLE=OFF
+ASSUME_YES=false # --yes answers yes to every question, for scripts and GUIs
 
 usage() {
-    echo "Usage: ./local_sim.sh [--num_runs=<num>] [--first_seed=<num>] [--include_algos=<algo,algo,...>] [--system_params=<file>] [--learning_params=<file>]   (defaults: $NUM_RUNS, $FIRST_SEED, $INCLUDE_ALGOS)"
+    echo "Usage: ./local_sim.sh [--num_runs=<num>] [--first_seed=<num>] [--include_algos=<algo,algo,...>] [--system_params=<file>] [--learning_params=<file>] [--store_qtable=<ON|OFF>] [--yes]   (defaults: $NUM_RUNS, $FIRST_SEED, $INCLUDE_ALGOS)"
     echo "Algorithms: $VALID_ALGOS"
 }
 
@@ -36,6 +40,8 @@ while [ $# -gt 0 ]; do
         --include_algos=*) INCLUDE_ALGOS="${1#*=}" ;;
         --system_params=*) SYSTEM_PARAMS="$(realpath "${1#*=}")" ;;
         --learning_params=*) LEARNING_PARAMS="$(realpath "${1#*=}")" ;;
+        --store_qtable=*) STORE_QTABLE="${1#*=}" ;;
+        --yes) ASSUME_YES=true ;;
         -h|--help) show_help; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -49,6 +55,11 @@ fi
 
 if ! [[ "$FIRST_SEED" =~ ^(0|[1-9][0-9]*)$ ]]; then
     echo "--first_seed must be a whole number, 0 or larger (got '$FIRST_SEED')" >&2
+    exit 2
+fi
+
+if [[ "$STORE_QTABLE" != "ON" && "$STORE_QTABLE" != "OFF" ]]; then
+    echo "--store_qtable must be ON or OFF (got '$STORE_QTABLE')" >&2
     exit 2
 fi
 
@@ -77,7 +88,32 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 PARAM_ARGS=()
 if [ -n "$SYSTEM_PARAMS" ]; then PARAM_ARGS+=("--system_params=$SYSTEM_PARAMS"); fi
 if [ -n "$LEARNING_PARAMS" ]; then PARAM_ARGS+=("--learning_params=$LEARNING_PARAMS"); fi
-python3 load_params.py "${PARAM_ARGS[@]}"
+N_QUEUE=$(python3 -c 'from load_params import SYSTEM; print(len(SYSTEM["prob_success"]))' "${PARAM_ARGS[@]}")
+
+if [ "$STORE_QTABLE" = ON ]; then
+    for algo in "${ALGORITHMS[@]}"; do
+        if [[ "$algo" != new && "$algo" != softmax ]]; then
+            echo "NOTE: q-table and n-table only stored for new/softmax. The $algo algorithm will not store these values."
+        fi
+    done
+
+    if [ "$N_QUEUE" -gt 10 ]; then
+        echo "WARNING! Are you sure you want to save the q-table? Storage requirements increase exponentially with Number of Queues O(2^N)"
+        if [ "$ASSUME_YES" = true ]; then
+            echo "Continuing because of --yes"
+        else
+            prompt="This system has $N_QUEUE queues ($((2**N_QUEUE)) states). Continue? [y/N] "
+            while true; do
+                IFS= read -rp "$prompt" answer # IFS= keeps the answer exactly as typed (" y" is not "y")
+                case "$answer" in
+                    y|Y) break ;;
+                    n|N|"") echo "Stopped, nothing was run"; exit 1 ;;
+                esac
+                prompt="Please enter y/N: "
+            done
+        fi
+    fi
+fi
 
 OUTPUT_FOLDER="local_sim_$(date +%Y-%m-%d_%H-%M-%S)"
 mkdir "$OUTPUT_FOLDER"
@@ -101,7 +137,7 @@ for ((run = 1; run <= NUM_RUNS; run++)); do
     seed=$((FIRST_SEED + run - 1))
     for algo in "${ALGORITHMS[@]}"; do
         echo "Run $run/$NUM_RUNS: --$algo, seed $seed"
-        python3 queueing_rl.py --$algo --numba_seed=$seed "${PARAM_ARGS[@]}"
+        python3 queueing_rl.py --$algo --numba_seed=$seed --store_qtable=$STORE_QTABLE "${PARAM_ARGS[@]}"
     done
 done
 

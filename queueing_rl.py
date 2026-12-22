@@ -356,7 +356,7 @@ def simulate(algo, lmbda, prob_success, prob_linked, seed):
                     softmax_action_k[k] = action
 
         if is_final:
-            return final_total / KMAX, final_queue_totals / KMAX
+            return final_total / KMAX, final_queue_totals / KMAX, q, n
 
         ####################################
         # Step 4 & 5
@@ -382,7 +382,7 @@ def simulate(algo, lmbda, prob_success, prob_linked, seed):
         # The policy update happens in step 3: choose_action() picks the action for a state
         # the first time it is visited in the next episode.
 
-    return np.nan, np.full(N_queue, np.nan) # only reached if num_episodes is 0
+    return np.nan, np.full(N_queue, np.nan), q, n # only reached if num_episodes is 0
 
 #########################################################################
 #
@@ -402,33 +402,41 @@ def simulate(algo, lmbda, prob_success, prob_linked, seed):
 def compute_rho_seed(numba_seed, i):
     return np.random.SeedSequence([numba_seed, i]).generate_state(1)[0]
 
-def worker_new(i, rho, numba_seed):
+def worker_new(i, rho, numba_seed, store_qtable):
     lambda_current, prob_success_current = compute_lambda_prob_success(rho)
-    avg_total_packets, avg_queue_packets = simulate(NEW, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
+    avg_total_packets, avg_queue_packets, q, n = simulate(NEW, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
+
+    result = {"avg_total_packets": avg_total_packets, "avg_queue_packets": avg_queue_packets}
+    if store_qtable:
+        result["q_table"] = q
+        result["visits"] = n
+    return i, result
+
+def worker_pdgrl(i, rho, numba_seed, store_qtable): # no q-table is stored for pdgrl
+    lambda_current, prob_success_current = compute_lambda_prob_success(rho)
+    avg_total_packets, avg_queue_packets, _, _ = simulate(PDGRL, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
 
     return i, {"avg_total_packets": avg_total_packets, "avg_queue_packets": avg_queue_packets}
 
-def worker_pdgrl(i, rho, numba_seed):
+def worker_cmu(i, rho, numba_seed, store_qtable): # no q-table is stored for cmu
     lambda_current, prob_success_current = compute_lambda_prob_success(rho)
-    avg_total_packets, avg_queue_packets = simulate(PDGRL, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
+    avg_total_packets, avg_queue_packets, _, _ = simulate(CMU, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
 
     return i, {"avg_total_packets": avg_total_packets, "avg_queue_packets": avg_queue_packets}
 
-def worker_cmu(i, rho, numba_seed):
+def worker_softmax(i, rho, numba_seed, store_qtable):
     lambda_current, prob_success_current = compute_lambda_prob_success(rho)
-    avg_total_packets, avg_queue_packets = simulate(CMU, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
+    avg_total_packets, avg_queue_packets, q, n = simulate(SOFTMAX, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
 
-    return i, {"avg_total_packets": avg_total_packets, "avg_queue_packets": avg_queue_packets}
+    result = {"avg_total_packets": avg_total_packets, "avg_queue_packets": avg_queue_packets}
+    if store_qtable:
+        result["q_table"] = q
+        result["visits"] = n
+    return i, result
 
-def worker_softmax(i, rho, numba_seed):
+def worker_coin(i, rho, numba_seed, store_qtable): # no q-table is stored for coin
     lambda_current, prob_success_current = compute_lambda_prob_success(rho)
-    avg_total_packets, avg_queue_packets = simulate(SOFTMAX, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
-
-    return i, {"avg_total_packets": avg_total_packets, "avg_queue_packets": avg_queue_packets}
-
-def worker_coin(i, rho, numba_seed):
-    lambda_current, prob_success_current = compute_lambda_prob_success(rho)
-    avg_total_packets, avg_queue_packets = simulate(COIN, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
+    avg_total_packets, avg_queue_packets, _, _ = simulate(COIN, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
 
     return i, {"avg_total_packets": avg_total_packets, "avg_queue_packets": avg_queue_packets}
 
@@ -463,6 +471,20 @@ def save_csv_files(output_folder, results):
                 table[f"{name}_{j + 1}"] = values[:, j]
         table.to_csv(os.path.join(output_folder, file), index=False)
 
+# One row per (rho, state). A state is the set of queues that can be served (bit i = queue i + 1)
+def save_qtable_csv(output_folder, results):
+    rows = []
+    for r, rho in enumerate(RHO_VALS):
+        for state in range(NUM_STATES_NEW):
+            servable = [str(i + 1) for i in range(N_queue) if state & 2**i]
+            row = {"rho": rho, "state": state, "servable_queues": " ".join(servable) or "none"}
+            for i in range(N_queue):
+                row[f"q_{i + 1}"] = results["q_table"][r, state, i]
+            for i in range(N_queue):
+                row[f"visits_{i + 1}"] = int(results["visits"][r, state, i])
+            rows.append(row)
+    pd.DataFrame(rows).to_csv(os.path.join(output_folder, "q_table_vs_rho.csv"), index=False)
+
 # Saves every result so far. Writing to a temporary file and then renaming it means a crash
 # can never leave a half-written checkpoint. np.savez adds .npz to names that don't end in it
 def save_checkpoint(output_folder, results, finished):
@@ -470,7 +492,7 @@ def save_checkpoint(output_folder, results, finished):
     np.savez(temporary_file, rho=RHO_VALS, finished=finished, **results)
     os.replace(temporary_file, os.path.join(output_folder, "checkpoint.npz"))
 
-def main(algo, numba_seed):
+def main(algo, numba_seed, store_qtable):
     worker = ALGORITHMS[algo]
     label = algo.upper() # "NEW", "PDGRL", "CMU", "SOFTMAX" or "COIN", used in output folder and file names
 
@@ -535,7 +557,7 @@ def main(algo, numba_seed):
         for i, rho in enumerate(x_axis):
 
             # submit job (DO NOT wait here)
-            futures.append(executor.submit(worker, i, rho, numba_seed))
+            futures.append(executor.submit(worker, i, rho, numba_seed, store_qtable))
 
         # now collect results as they finish
         for f in tqdm(as_completed(futures), total=len(futures)):
@@ -549,6 +571,8 @@ def main(algo, numba_seed):
             save_checkpoint(output_folder, results, finished)
 
     save_csv_files(output_folder, results)
+    if "q_table" in results: # only new and softmax, with --store_qtable=ON
+        save_qtable_csv(output_folder, results)
     os.remove(os.path.join(output_folder, "checkpoint.npz")) # the csv files now hold everything in it
 
 if __name__ == "__main__":
@@ -560,10 +584,11 @@ if __name__ == "__main__":
     group.add_argument("--softmax", dest="algo", action="store_const", const="softmax", help="run the softmax version of the new algorithm")
     group.add_argument("--coin", dest="algo", action="store_const", const="coin", help="pick evenly at random among the available queues (no learning)")
     parser.add_argument("--numba_seed", type=int, default=DEFAULT_NUMBA_SEED, help="random seed for the simulation, 0 or larger (default: %(default)s)")
+    parser.add_argument("--store_qtable", choices=["ON", "OFF"], default="OFF", help="save the q-table and visit counts of new and softmax in q_table_vs_rho.csv (default: %(default)s)")
     args = parser.parse_args()
     if args.numba_seed < 0:
         parser.error("--numba_seed must be 0 or larger")
 
     mp.set_start_method("spawn", force=True)
-    main(args.algo, args.numba_seed)
+    main(args.algo, args.numba_seed, args.store_qtable == "ON")
 

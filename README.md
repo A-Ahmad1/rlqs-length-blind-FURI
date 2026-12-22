@@ -161,6 +161,8 @@ With the defaults, a full sweep of one algorithm takes about 25 seconds on a 12-
 ./local_sim.sh --include_algos=new,pdgrl,softmax
 ```
 
+To also save the learned q-table and visit counts of `new` and `softmax`, add `--store_qtable=ON`. With more than 10 queues, `local_sim.sh` warns and asks before going ahead, since the table doubles in size with every queue. `--yes` answers yes without asking, e.g. for scripts.
+
 All the runs go in one new folder, `local_sim_<time>/`, along with a copy of the code and yaml files that produced them. With the defaults, 20 seeds take about 14 minutes on a 12-core machine.
 
 To see every option, open the manual page:
@@ -237,6 +239,7 @@ Each run creates its own folder in the working directory, `NEW_simulation_<time>
 | `simulation_params.txt` | Every parameter used for the run |
 | `packets_vs_rho.csv` | The average total packets at each ρ. Written when the run finishes |
 | `queue_packets_vs_rho.csv` | The average packets in each queue at each ρ. Written when the run finishes |
+| `q_table_vs_rho.csv` | Only for `new` and `softmax`, with `--store_qtable=ON`: the learned q-value and visit count of every state and queue, at each ρ. Written when the run finishes |
 | `checkpoint.npz` | Only while the run is going, or if it stopped early: every result so far, with `finished` marking the ρ values that are done. Deleted once the csv files are written |
 
 ## Acknowledgments
