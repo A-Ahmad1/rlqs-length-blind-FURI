@@ -22,6 +22,7 @@ This runs the proposed algorithm and PDGRL with 20 different seeds, and saves ev
 | `--include_algos=new,softmax` | Algorithms to run (commas, no spaces) | `new,pdgrl` |
 | `--system_params=<file>` | The queues to simulate | 2 identical queues |
 | `--learning_params=<file>` | The learning settings | See `load_params.py` |
+| `--store_qtable=ON` | Also save what `new` and `softmax` learned | `OFF` |
 | `--help` | Opens the manual page | |
 
 For example:
@@ -46,6 +47,18 @@ This plots the newest simulation, and saves the plots and a table in `local_sim_
 | `--error_bars=sd` | `ci95` (95% confidence interval) or `sd` (standard deviation) | `ci95` |
 | `--sim_folder=<dir>` | The simulation to plot | The newest |
 | `--save_to=<dir>` | Where to save | `visualizations/` in the simulation folder |
+| `--q_heatmaps=OFF` | Heatmaps of the learned policy (`ON` or `OFF`) | `ON` |
+| `--n_heatmaps=OFF` | Heatmaps of the visit counts (`ON` or `OFF`) | `ON` |
+| `--compare_lb_tables=OFF` | Tables comparing `new` and `softmax` (`ON` or `OFF`) | `ON` |
+| `--num_vis_rhos=5` | How many ρ values get heatmaps and tables | 10 |
+| `--yes` | Answer yes to every question | |
+| `--help` | Opens the manual page | |
+
+The heatmaps and comparison tables show what `new` and `softmax` learned. They need a simulation that was run with `--store_qtable=ON`:
+
+```bash
+./local_sim.sh --include_algos=new,softmax --store_qtable=ON
+```
 
 ## Algorithms
 

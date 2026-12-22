@@ -161,7 +161,7 @@ With the defaults, a full sweep of one algorithm takes about 25 seconds on a 12-
 ./local_sim.sh --include_algos=new,pdgrl,softmax
 ```
 
-To also save the learned q-table and visit counts of `new` and `softmax`, add `--store_qtable=ON`. With more than 10 queues, `local_sim.sh` warns and asks before going ahead, since the table doubles in size with every queue. `--yes` answers yes without asking, e.g. for scripts.
+To also save the learned q-table and visit counts of `new` and `softmax`, add `--store_qtable=ON`. `visualize.py` then makes heatmaps and tables of them. With more than 10 queues, `local_sim.sh` warns and asks before going ahead, since the table doubles in size with every queue. `--yes` answers yes without asking, e.g. for scripts.
 
 All the runs go in one new folder, `local_sim_<time>/`, along with a copy of the code and yaml files that produced them. With the defaults, 20 seeds take about 14 minutes on a 12-core machine.
 
@@ -180,7 +180,7 @@ python3 visualize.py
 python3 visualize.py --show_algos=pdgrl,softmax --x_axis=0.1,0.7
 ```
 
-It saves these files in `local_sim_<time>/visualizations/`, replacing the ones from the last time:
+It saves these files in `local_sim_<time>/visualizations/`, replacing files with the same name from the last time:
 
 | File | Contents |
 |---|---|
@@ -190,6 +190,13 @@ It saves these files in `local_sim_<time>/visualizations/`, replacing the ones f
 | `queue_backlog.png`, `queue_backlog_log.png` | The average packets in each queue vs. ρ, with one panel per algorithm |
 | `difference_from_pdgrl.png` | How far each algorithm is from PDGRL, in % |
 | `table.csv` | The averages and error bars at every ρ |
+| `q_heatmaps/<algo>/rho_*.png` | The learned policy: the chance of serving each queue in each state, with one image per ρ |
+| `n_heatmaps/<algo>/rho_*.png` | How many training episodes served each queue in each state |
+| `compare_lb_tables/rho_*.csv` | The exact q-values, visit counts, gaps and chances of the length-blind algorithms, side by side. The `README.md` in that folder explains the columns |
+
+The last three need q-tables, so they are only made for `new` and `softmax`, and only if the simulation was run with `--store_qtable=ON`. If some already exist, `visualize.py` prints a WARNING and asks before making more. Answering no skips only that output. It never deletes old ones.
+
+Queues are numbered from 0, and binary digit i of a state is queue i, starting from the right. With 3 queues, state 6 is `110`: queues 1 and 2 can be served, and queue 0 can't.
 
 | Option | What it does | Default |
 |---|---|---|
@@ -199,6 +206,12 @@ It saves these files in `local_sim_<time>/visualizations/`, replacing the ones f
 | `--compare_to=cmu` | Baseline of the difference plot, or `none` to skip it | `pdgrl` |
 | `--x_axis=0.1,0.9` | Range of ρ to show | The whole sweep |
 | `--error_bars=sd` | `ci95` (95% confidence interval) or `sd` (standard deviation) | `ci95` |
+| `--q_heatmaps=OFF` | `ON` or `OFF`: heatmaps of the learned policy | `ON` |
+| `--n_heatmaps=OFF` | `ON` or `OFF`: heatmaps of the visit counts | `ON` |
+| `--compare_lb_tables=OFF` | `ON` or `OFF`: tables comparing the length-blind algorithms | `ON` |
+| `--num_vis_rhos=5` | How many of the simulated ρ values get heatmaps and tables, evenly spaced | 10 |
+| `--yes` | Answer yes to every question, e.g. for scripts | |
+| `--help` | Opens the manual page | |
 
 The difference plot always uses 95% confidence intervals.
 
@@ -238,7 +251,7 @@ Each run creates its own folder in the working directory, `NEW_simulation_<time>
 |---|---|
 | `simulation_params.txt` | Every parameter used for the run |
 | `packets_vs_rho.csv` | The average total packets at each ρ. Written when the run finishes |
-| `queue_packets_vs_rho.csv` | The average packets in each queue at each ρ. Written when the run finishes |
+| `queue_packets_vs_rho.csv` | The average packets in each queue at each ρ, numbered from 0. Written when the run finishes |
 | `q_table_vs_rho.csv` | Only for `new` and `softmax`, with `--store_qtable=ON`: the learned q-value and visit count of every state and queue, at each ρ. Written when the run finishes |
 | `checkpoint.npz` | Only while the run is going, or if it stopped early: every result so far, with `finished` marking the ρ values that are done. Deleted once the csv files are written |
 

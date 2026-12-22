@@ -459,7 +459,7 @@ CSV_FILES = {
     "avg_queue_packets": "queue_packets_vs_rho.csv",
 }
 
-# A result with several numbers per rho gets one column each: name_1, name_2, ...
+# A result with several numbers per rho gets one column each: name_0, name_1, ...
 def save_csv_files(output_folder, results):
     for name, file in CSV_FILES.items():
         table = pd.DataFrame({"rho": RHO_VALS})
@@ -468,20 +468,20 @@ def save_csv_files(output_folder, results):
             table[name] = values
         else:
             for j in range(values.shape[1]):
-                table[f"{name}_{j + 1}"] = values[:, j]
+                table[f"{name}_{j}"] = values[:, j]
         table.to_csv(os.path.join(output_folder, file), index=False)
 
-# One row per (rho, state). A state is the set of queues that can be served (bit i = queue i + 1)
+# One row per (rho, state). A state is the set of queues that can be served (bit i = queue i)
 def save_qtable_csv(output_folder, results):
     rows = []
     for r, rho in enumerate(RHO_VALS):
         for state in range(NUM_STATES_NEW):
-            servable = [str(i + 1) for i in range(N_queue) if state & 2**i]
+            servable = [str(i) for i in range(N_queue) if state & 2**i]
             row = {"rho": rho, "state": state, "servable_queues": " ".join(servable) or "none"}
             for i in range(N_queue):
-                row[f"q_{i + 1}"] = results["q_table"][r, state, i]
+                row[f"q_{i}"] = results["q_table"][r, state, i]
             for i in range(N_queue):
-                row[f"visits_{i + 1}"] = int(results["visits"][r, state, i])
+                row[f"visits_{i}"] = int(results["visits"][r, state, i])
             rows.append(row)
     pd.DataFrame(rows).to_csv(os.path.join(output_folder, "q_table_vs_rho.csv"), index=False)
 

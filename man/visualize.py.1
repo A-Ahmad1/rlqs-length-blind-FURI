@@ -1,0 +1,116 @@
+.TH VISUALIZE.PY 1 "December 2026"
+
+
+.SH NAME
+visualize.py \- Plot the results of local_sim.sh, averaged over its seeds
+
+
+.SH SYNOPSIS
+.B python3 visualize.py
+.RI [ --sim_folder =DIR ]
+.RI [ --save_to =DIR ]
+.RI [ --show_algos =ALGO,ALGO,... ]
+.RI [ --compare_to =ALGO|none ]
+.RI [ --x_axis =START,END ]
+.RI [ --error_bars =ci95|sd ]
+.RI [ --q_heatmaps =ON|OFF ]
+.RI [ --n_heatmaps =ON|OFF ]
+.RI [ --compare_lb_tables =ON|OFF ]
+.RI [ --num_vis_rhos =NUM ]
+.RB [ --yes ]
+
+
+.SH DESCRIPTION
+
+Plots every finished run in a local_sim_<time> folder (default: the newest), and saves the plots and tables in its visualizations folder. The simulation data itself is only read, never changed.
+.PP
+Always makes the backlog plots, the plots of each queue's backlog, the difference plot, and table.csv.
+.PP
+If the simulation was run with --store_qtable=ON, it also makes these for the length-blind algorithms (new and softmax):
+.PP
+q_heatmaps/<algo>/rho_*.png: the chance of serving each queue in each state.
+.PP
+n_heatmaps/<algo>/rho_*.png: the number of training episodes that served each queue in each state.
+.PP
+compare_lb_tables/rho_*.csv: the exact values, with the algorithms side by side. See the README.md in that folder.
+.PP
+If some of these three already exist, a WARNING asks y/N before making more (Enter means no). Each one has its own question, and answering no only skips that one. Answering yes replaces files with the same name, and keeps all the others.
+.PP
+Queues are numbered from 0. In a binary state, queue 0 is the rightmost digit, and 1 means that the queue can be served. With 3 queues, state 6 is 110: queues 1 and 2 can be served.
+
+
+
+.SH OPTIONS
+
+.TP
+.BR --sim_folder=DIR
+Specify the local_sim_<time> folder to plot. Defaults to the newest.
+
+.TP
+.BR --save_to=DIR
+Specify where to save the files. Defaults to visualizations in the simulation folder.
+
+.TP
+.BR --show_algos=ALGO,ALGO,...
+Specify which algorithms to show, separated by commas with no spaces. Choose from cmu, pdgrl, new, softmax, and coin. Defaults to all that were run. The tables in compare_lb_tables always have every length-blind algorithm.
+
+.RS
+For example:
+.PP
+.B 	python3 visualize.py --show_algos=new,pdgrl
+.RE
+
+.TP
+.BR --compare_to=ALGO|none
+Specify the baseline of the difference plot, or none to skip that plot. Defaults to pdgrl.
+
+.TP
+.BR --x_axis=START,END
+Specify the range of rho to show. Defaults to the whole sweep.
+
+.RS
+For example:
+.PP
+.B 	python3 visualize.py --x_axis=0.1,0.7
+.RE
+
+.TP
+.BR --error_bars=ci95|sd
+Specify the error bars: a 95% confidence interval or the standard deviation. Defaults to ci95.
+
+.TP
+.BR --q_heatmaps=ON|OFF
+Make heatmaps of the learned policy. Defaults to ON.
+
+.TP
+.BR --n_heatmaps=ON|OFF
+Make heatmaps of the visit counts. Defaults to ON.
+
+.TP
+.BR --compare_lb_tables=ON|OFF
+Make tables that compare the length-blind algorithms. Defaults to ON.
+
+.TP
+.BR --num_vis_rhos=NUM
+Specify how many of the simulated rho values get heatmaps and tables, evenly spaced over the sweep (or over --x_axis). Does not change how many are simulated. Defaults to 10.
+
+.RS
+For example:
+.PP
+.B 	python3 visualize.py --num_vis_rhos=5 --n_heatmaps=OFF
+
+.PP
+Will make policy heatmaps and tables at 5 values of rho, and no visit count heatmaps.
+.RE
+
+.TP
+.BR --yes
+Answer yes to every question instead of asking. Useful for scripts, or runs with no keyboard. Does nothing if there is no question to answer.
+
+
+.SH AUTHOR
+A-Ahmad1
+
+
+.SH LICENSE
+MIT License

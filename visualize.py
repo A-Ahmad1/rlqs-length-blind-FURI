@@ -1,10 +1,14 @@
 # Plots the results of local_sim.sh, averaged over its seeds, with error bars. See --help for the options
 import argparse
+import subprocess
+import textwrap
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.colors import LinearSegmentedColormap, ListedColormap, LogNorm, Normalize
+from matplotlib.patches import Patch
 from scipy import stats
 
 # Drawn in this order. The curves can lie on top of each other, so cmu is a wide gray line
@@ -168,7 +172,7 @@ def plot_queue_backlog(queue_runs, rho, parameters, error_bars, yscale, file):
         for queue in range(backlog.shape[2]):
             mean, error = summarize(backlog[:, :, queue], error_bars)
             ax.errorbar(rho, mean, yerr=error, color=QUEUE_COLORS[queue % len(QUEUE_COLORS)], linewidth=1.8,
-                        elinewidth=1, capsize=2, label=f"Queue {queue + 1} (load {load[queue]:.0f}%, "
+                        elinewidth=1, capsize=2, label=f"Queue {queue} (load {load[queue]:.0f}%, "
                         f"p = {prob_success[queue]:g}, uptime {uptime[queue]:g})")
         ax.set_title(f"{STYLE[algo]['label']}, {len(backlog)} seeds", loc="left", fontsize=10)
         ax.set_yscale(yscale)
@@ -220,6 +224,339 @@ def save_table(runs, rho, error_bars, file):
 
 
 ##########################################################################
+# Q-tables of the length-blind algorithms (only saved with --store_qtable=ON)
+#
+# Arrays here end in [state, queue]. Bit i of the state index is 1 if queue i can be served, so
+# state 6 = binary 110 = queues 1 and 2. Queue 0 is the rightmost digit.
+
+# NEW: always the lowest q. Ties go to the lowest queue number, same as choose_action() in queueing_rl.py
+def new_chances(q, servable, parameters):
+    best = np.where(servable, q, np.inf).argmin(axis=-1)
+    return (np.arange(q.shape[-1]) == best[..., None]) & servable
+
+
+# SOFTMAX: same as softmax_action() in queueing_rl.py, with no exploration. If a queue hasn't been
+# tried yet (q = 0), every queue is equally likely
+def softmax_chances(q, servable, parameters):
+    lowest = lowest_q(q, servable)
+    with np.errstate(divide="ignore", invalid="ignore"): # state 0 has no lowest q, and untried queues divide by 0
+        weights = np.exp(-(q - lowest) / (float(parameters["TAU"]) * lowest))
+        weights = np.where(lowest == 0, 1.0, weights) * servable
+        return weights / weights.sum(axis=-1, keepdims=True)
+
+
+# To add an algorithm: its function returns the chance of serving each queue in the final episode
+LENGTH_BLIND = {"new": new_chances, "softmax": softmax_chances}
+CHANCE_NOTES = {
+    "new": "Proposed always serves one queue per state, so 50% means that half the seeds chose that queue.",
+    "softmax": "Softmax can split its service within a seed, but seeds may also favor different queues. "
+               "The tables show averages only; see each run's q_table_vs_rho.csv for single seeds.",
+}
+HEATMAP_COLORS = LinearSegmentedColormap.from_list("blues", ["#d3e5f8", "#5b9bd5", "#08306b"]) # no white, it means "can't be served"
+UNTRIED_COLOR = "#a6a6a6"
+MAX_QUEUES_CELL_TEXT = 4  # more queues than this: no numbers in the cells
+MAX_QUEUES_ROW_LABELS = 6 # more queues than this: no state labels
+
+
+def binary_state(state, num_queues):
+    return format(state, f"0{num_queues}b")
+
+
+# servable[state, queue]
+def servable_queues(num_queues):
+    return np.array([[bool(state & 2**i) for i in range(num_queues)] for state in range(2**num_queues)])
+
+
+# The lowest q among the queues that can be served (inf in state 0)
+def lowest_q(q, servable):
+    return np.where(servable, q, np.inf).min(axis=-1, keepdims=True)
+
+
+# {algorithm: its q-table files}, for the length-blind algorithms that saved them
+def find_q_tables(sim_folder):
+    files = {algo: sorted(sim_folder.glob(f"{algo.upper()}_simulation_*/q_table_vs_rho.csv")) for algo in LENGTH_BLIND}
+    return {algo: paths for algo, paths in files.items() if paths}
+
+
+# q and n (visits) at the chosen rho values only, as arrays [seed, rho, state, queue]
+def load_q_tables(files, vis_rhos, num_queues):
+    q, n = [], []
+    for file in files:
+        data = pd.read_csv(file)
+        data = data[data["rho"].isin(vis_rhos)]
+        shape = (len(vis_rhos), 2**num_queues, num_queues)
+        q.append(data[[f"q_{i}" for i in range(num_queues)]].to_numpy().reshape(shape))
+        n.append(data[[f"visits_{i}" for i in range(num_queues)]].to_numpy().reshape(shape))
+    return np.array(q), np.array(n)
+
+
+# Average over the seeds in "keep". NaN if there are none
+def seed_mean(values, keep):
+    count = keep.sum(axis=0)
+    total = np.where(keep, values, 0).sum(axis=0)
+    return np.where(count > 0, total / np.maximum(count, 1), np.nan)
+
+
+# Averages over the seeds, as arrays [rho, state, queue]. NaN = can't be served, or no seed tried it.
+# The gap and chance are computed for each seed first, and then averaged
+def summarize_q_tables(algo, q, n, parameters):
+    servable = servable_queues(q.shape[-1])
+    tried = n > 0
+    visited = tried.any(axis=-1, keepdims=True) # the seed reached this state
+    all_tried = (tried | ~servable).all(axis=-1, keepdims=True) # otherwise, the lowest q is an untried 0
+    lowest = lowest_q(q, servable)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        gap = 100 * (q - lowest) / lowest
+    chance = 100 * LENGTH_BLIND[algo](q, servable, parameters)
+
+    ever_tried = tried.any(axis=0)
+    return {
+        "q": seed_mean(q, tried),
+        "n": np.where(servable, n.mean(axis=0), np.nan), # 0 if no seed tried it
+        "gap_%": np.where(ever_tried, seed_mean(gap, all_tried & servable), np.nan),
+        "chance_%": np.where(ever_tried, seed_mean(chance, visited & servable), np.nan),
+    }
+
+
+def format_chance(chance):
+    if 0 < chance < 1:
+        return "<1%"
+    if 99 < chance < 100:
+        return ">99%"
+    return f"{chance:.0f}%"
+
+
+def format_gap(gap):
+    if np.isnan(gap):
+        return "" # no seed tried every queue in this state
+    if 0 < gap < 0.01:
+        return "+<0.01%"
+    return f"+{gap:.2f}%" if 0 < gap < 10 else f"+{gap:.0f}%"
+
+
+def format_visits(visits):
+    return "<1" if visits < 1 else f"{visits:,.0f}"
+
+
+# One heatmap: a row per state, and a column per queue. The columns go from the highest queue to
+# queue 0, so that the cells line up with the digits of the binary state.
+# values: [state, queue], NaN if untried. cell_text(state, queue) returns the big and the small text
+def plot_heatmap(values, norm, color_label, cell_text, title, caption, parameters, file):
+    num_states, num_queues = values.shape
+    servable = servable_queues(num_queues)
+    untried = servable & np.isnan(values)
+    has_text, has_labels = num_queues <= MAX_QUEUES_CELL_TEXT, num_queues <= MAX_QUEUES_ROW_LABELS
+
+    row_height = 0.5 if has_text else 0.2 if has_labels else 8 / num_states # inches
+    width = max(8, 3.5 + num_queues)
+    fig, ax = plt.subplots(figsize=(width, 2.8 + row_height * num_states), layout="constrained")
+    lines = dict(edgecolors="#d0d0d0", linewidth=0.6) if has_labels else {}
+    ax.pcolormesh(np.where(untried, 1.0, np.nan)[:, ::-1], cmap=ListedColormap([UNTRIED_COLOR]), **lines)
+    mesh = ax.pcolormesh(values[:, ::-1], cmap=HEATMAP_COLORS, norm=norm, **lines)
+    fig.colorbar(mesh, ax=ax, label=color_label, aspect=30)
+
+    if has_text:
+        for state, queue in np.argwhere(servable & ~untried):
+            big, small = cell_text(state, queue)
+            x, y = num_queues - queue - 0.5, state + 0.5
+            color = "white" if norm(values[state, queue]) > 0.6 else "black"
+            ax.text(x, y - (0.14 if small else 0), big, ha="center", va="center", color=color, fontsize=10)
+            ax.text(x, y + 0.25, small, ha="center", va="center", color=color, fontsize=7)
+
+    ax.set_xticks(np.arange(num_queues) + 0.5, [f"Queue {i}" for i in reversed(range(num_queues))],
+                  fontsize=10 if num_queues <= 8 else 8)
+    ax.xaxis.tick_top()
+    if has_labels:
+        ax.set_yticks(np.arange(num_states) + 0.5, [f"State Index {state}, Binary State {binary_state(state, num_queues)}"
+                                                    for state in range(num_states)], fontsize=9 if has_text else 8)
+    else:
+        ax.set_yticks([])
+        ax.set_ylabel(f"State index, 0 (top) to {num_states - 1} (bottom)")
+    ax.tick_params(length=0)
+    ax.invert_yaxis() # state 0 at the top
+
+    fig.suptitle(with_params_names(title, parameters), x=0.01, ha="left", fontsize=11)
+    ax.legend(handles=[Patch(facecolor="white", edgecolor="#808080", label="White: can't be served in this state"),
+                       Patch(facecolor=UNTRIED_COLOR, edgecolor="#808080", label="Gray: can be served, but no seed tried it")],
+              loc="upper left", bbox_to_anchor=(0, 0), ncol=2, frameon=False, fontsize=8, borderaxespad=0.6)
+    fig.supxlabel("\n".join(textwrap.fill(line, int(width * 16)) for line in caption), x=0.01, ha="left", fontsize=8)
+    fig.savefig(file, dpi=150)
+    plt.close(fig)
+
+
+# summary: from summarize_q_tables. kind: "q" (chance of serving each queue) or "n" (visit counts)
+def plot_heatmaps(kind, algo, summary, num_seeds, vis_rhos, parameters, save_to, tables_command):
+    folder = save_to / f"{kind}_heatmaps" / algo
+    folder.mkdir(parents=True, exist_ok=True)
+    seeds = f"averaged over {num_seeds} seeds" if num_seeds > 1 else "1 seed"
+    has_text = int(parameters["N_queue"]) <= MAX_QUEUES_CELL_TEXT
+
+    for r, rho in enumerate(vis_rhos):
+        chance, gap, n = summary["chance_%"][r], summary["gap_%"][r], summary["n"][r]
+        if kind == "q":
+            values, norm, color_label = chance, Normalize(0, 100), "Chance of being served (%)"
+            title = "Learned policy: chance of serving each queue"
+            caption = [f"Color: chance of serving each queue in the final episode, {seeds}. {CHANCE_NOTES[algo]}"]
+            if has_text:
+                caption.append("Small text: the gap, i.e. how much higher (worse) the queue's q is than the lowest q in that state, "
+                               "averaged over the seeds. If seeds disagree on the best queue, every gap can be above 0.")
+            cell_text = lambda state, queue: (format_chance(chance[state, queue]), format_gap(gap[state, queue]))
+        else:
+            # At most one visit per episode, so this scale fits every rho, and old and new images can be compared
+            most_visits = max(int(parameters["num_episodes"]) - 1, 2)
+            values, norm, color_label = np.where(n > 0, n, np.nan), LogNorm(1, most_visits, clip=True), "Visits (log scale)"
+            title = "Visit counts of each state and queue"
+            caption = [f"Color: number of training episodes in which the queue was served in that state, {seeds}. "
+                       f"The most possible is {most_visits:,}."]
+            cell_text = lambda state, queue: (format_visits(n[state, queue]), "")
+
+        caption.append("Binary state: one digit per queue, 1 = can be served. Queue 0 is the rightmost digit.")
+        table = Path("compare_lb_tables") / f"rho_{rho:.3f}.csv"
+        if (save_to / table).exists():
+            caption.append(f"Exact values: {save_to.resolve().name}/{table}")
+        else:
+            caption.append(f"For exact values, run: {tables_command}")
+        plot_heatmap(values, norm, color_label, cell_text, f"{title}, {STYLE[algo]['label']}, ρ = {rho:.3f}",
+                     caption, parameters, folder / f"rho_{rho:.3f}.png")
+
+
+TABLES_README = """# Length-blind comparison tables
+
+These tables compare what the length-blind algorithms ({algos}) learned. Each file is one utilization ρ, e.g. `rho_0.100.csv` is ρ = 0.100, and has one row for every state and queue.
+
+## Columns
+
+| Column | Meaning |
+|---|---|
+| `state_index` | The state, from 0 to {last_state} |
+| `binary_state` | The same state in binary, one digit per queue: 1 = can be served (it has packets and its link is on), 0 = can't |
+| `queue` | The queue this row is about, starting at 0 |
+| `servable` | Whether this queue can be served in this state. If not, the rest of the row is blank |
+| `<algo> q` | Learned q-value: the expected discounted backlog after serving this queue. Lower is better |
+| `<algo> n` | Number of training episodes in which this queue was served in this state |
+| `<algo> gap_%` | How much higher (worse) this q is than the lowest q in the state, in %. The best queue has 0 |
+| `<algo> chance_%` | Chance of serving this queue in the final episode, which measures the backlog |
+
+**Reading the binary state:** queue 0 is the **rightmost** digit. With 3 queues, state 6 is `0b110`: queues 1 and 2 can be served, and queue 0 can't. The `0b` in front only keeps Excel and pandas from turning `011` into 11.
+
+## How the chance is computed
+
+- **new:** 100% for the queue with the lowest q, and 0% for the others.
+- **softmax:** each queue gets the weight exp(-gap / TAU), with the gap as a fraction (1% = 0.01) and TAU = {tau}. Its chance is its weight divided by the total weight of the queues that can be served.
+
+## How the seeds are averaged
+
+Number of seeds: {seeds}.
+
+- The gap and chance are computed **for each seed first, then averaged**. So putting the average q or gap into the formulas above doesn't give exactly the average chance.
+- With several seeds, a `new` chance of 65% means that 65% of the seeds chose that queue. In each single seed it is 0% or 100%.
+- `n` is averaged over every seed. The others leave some seeds out:
+  - `q` leaves out seeds that never tried that queue in that state.
+  - `gap_%` leaves out seeds that didn't try every servable queue in that state, since an untried queue has q = 0 and there is no real lowest q to compare to.
+  - `chance_%` leaves out seeds that never served any queue in that state.
+- If no seed tried a queue, then n = 0, and q, the gap and the chance are blank.
+  The other chances in that state then may not add up to 100%, because an untried queue has q = 0, which `new` treats as the best choice.
+
+## Comparing algorithms
+
+Compare the chances directly. Don't compare q or the gaps between algorithms: each one learns its own q-table, and they can use different discount factors (new: {gamma}, softmax: {softmax_gamma}).
+"""
+
+
+# One file per rho, with a row for every (state, queue)
+def save_lb_tables(summaries, num_seeds, vis_rhos, parameters, folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    num_queues = int(parameters["N_queue"])
+    servable = servable_queues(num_queues)
+    states, queues = np.indices(servable.shape)
+    for r, rho in enumerate(vis_rhos):
+        table = pd.DataFrame({
+            "state_index": states.ravel(),
+            "binary_state": ["0b" + binary_state(state, num_queues) for state in states.ravel()],
+            "queue": queues.ravel(),
+            "servable": np.where(servable.ravel(), "yes", "no"),
+        })
+        for algo, summary in summaries.items():
+            for name, values in summary.items():
+                table[f"{algo} {name}"] = values[r].ravel()
+        table.to_csv(folder / f"rho_{rho:.3f}.csv", index=False, float_format="%.10g")
+
+    (folder / "README.md").write_text(TABLES_README.format(
+        algos=", ".join(summaries), last_state=len(servable) - 1, tau=parameters["TAU"], gamma=parameters["gamma"],
+        softmax_gamma=parameters["SOFTMAX_GAMMA"], seeds=", ".join(f"{algo} {num}" for algo, num in num_seeds.items())))
+
+
+# If there are files already, asks before making more. Only y, Y, n, N or Enter (no) are accepted
+def confirm(name, has_files, assume_yes):
+    if not has_files:
+        return True
+    prompt = f"WARNING! {name} are already generated for this data, are you sure you want to make more? [y/N] "
+    if assume_yes:
+        print(prompt + "\nContinuing because of --yes")
+        return True
+    while True:
+        try:
+            answer = input(prompt)
+        except EOFError: # no keyboard, e.g. in a script
+            print("\nNo answer, so skipping them. Use --yes to make them without asking")
+            return False
+        if answer in ("y", "Y"):
+            return True
+        if answer in ("n", "N", ""):
+            return False
+        prompt = "Please enter y/N: "
+
+
+# Which of the q-table outputs to make: {"q": algorithms, "n": algorithms, "tables": algorithms}.
+# Asks every question here, before anything is plotted
+def choose_q_outputs(args, q_files, shown, save_to):
+    outputs = {"q": [], "n": [], "tables": []}
+    if "ON" not in (args.q_heatmaps, args.n_heatmaps, args.compare_lb_tables):
+        return outputs
+    if not q_files:
+        print("Skipped the q/n-heatmaps and the length-blind tables: this simulation has no saved q-tables. "
+              "To save them, run local_sim.sh with new or softmax, and --store_qtable=ON")
+        return outputs
+
+    heatmap_algos = [algo for algo in q_files if algo in shown]
+    for kind, option in (("q", args.q_heatmaps), ("n", args.n_heatmaps)):
+        if option == "ON" and not heatmap_algos:
+            print(f"Skipped the {kind}-heatmaps: none of the shown algorithms has a q-table")
+        elif option == "ON":
+            has_files = any(any((save_to / f"{kind}_heatmaps" / algo).glob("rho_*.png")) for algo in heatmap_algos)
+            if confirm(f"{kind}-Heatmaps", has_files, args.yes):
+                outputs[kind] = heatmap_algos
+    if args.compare_lb_tables == "ON":
+        # Every algorithm, even with --show_algos, so that remaking a table can't remove columns from it
+        if confirm("Tables", any((save_to / "compare_lb_tables").glob("rho_*.csv")), args.yes):
+            outputs["tables"] = list(q_files)
+    return outputs
+
+
+def make_q_outputs(args, outputs, q_files, rho, parameters, sim_folder, save_to):
+    needed = [algo for algo in q_files if any(algo in algos for algos in outputs.values())]
+    if not needed:
+        return
+    # Evenly spaced over the simulated rho values, including the first and last
+    vis_rhos = rho[np.unique(np.linspace(0, len(rho) - 1, args.num_vis_rhos).round().astype(int))]
+
+    summaries, num_seeds = {}, {}
+    for algo in needed:
+        q, n = load_q_tables(q_files[algo], vis_rhos, int(parameters["N_queue"]))
+        summaries[algo], num_seeds[algo] = summarize_q_tables(algo, q, n, parameters), len(q)
+
+    # The tables come first, since the captions of the heatmaps point to them
+    if outputs["tables"]:
+        save_lb_tables(summaries, num_seeds, vis_rhos, parameters, save_to / "compare_lb_tables")
+    command = f"python3 visualize.py --sim_folder={sim_folder.resolve().name} --compare_lb_tables=ON --num_vis_rhos={args.num_vis_rhos}"
+    if args.x_axis != (0, np.inf):
+        command += f" --x_axis={args.x_axis[0]:g},{args.x_axis[1]:g}"
+    for kind in ("q", "n"):
+        for algo in outputs[kind]:
+            plot_heatmaps(kind, algo, summaries[algo], num_seeds[algo], vis_rhos, parameters, save_to, command)
+
+
+##########################################################################
 # Command line options
 
 def algo_list(text):
@@ -238,6 +575,25 @@ def x_range(text):
     if start >= end:
         raise argparse.ArgumentTypeError("the start must be below the end")
     return start, end
+
+
+def positive_int(text):
+    if not text.isdecimal() or int(text) == 0:
+        raise argparse.ArgumentTypeError(f"expected a whole number above 0, got '{text}'")
+    return int(text)
+
+
+# Opens the manual page, or prints the short help if that fails (e.g. man isn't installed)
+class ShowManual(argparse.Action):
+    def __call__(self, parser, *_):
+        try:
+            opened = subprocess.run(["man", Path(__file__).resolve().parent / "man" / "visualize.py.1"],
+                                    stderr=subprocess.DEVNULL).returncode == 0
+        except FileNotFoundError:
+            opened = False
+        if not opened:
+            parser.print_help()
+        parser.exit()
 
 
 def newest_sim_folder():
@@ -270,6 +626,9 @@ def main(args):
     shown_queue_runs = {algo: backlog for algo, backlog in queue_runs.items() if algo in shown}
 
     save_to = args.save_to or sim_folder / "visualizations"
+    q_files = find_q_tables(sim_folder)
+    q_outputs = choose_q_outputs(args, q_files, shown, save_to)
+
     save_to.mkdir(parents=True, exist_ok=True)
     plot_backlog(shown_runs, rho, parameters, args.error_bars, "linear", save_to / "backlog.png")
     plot_backlog(shown_runs, rho, parameters, args.error_bars, "log", save_to / "backlog_log.png")
@@ -286,11 +645,13 @@ def main(args):
                         save_to / f"difference_from_{args.compare_to}.png")
     elif args.compare_to != "none":
         print(f"Skipped the difference plot: it needs runs of {args.compare_to} and of another algorithm")
+    make_q_outputs(args, q_outputs, q_files, rho, parameters, sim_folder, save_to)
     print("Saved to", save_to)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Plot the results of local_sim.sh, averaged over its seeds")
+    parser = argparse.ArgumentParser(description="Plot the results of local_sim.sh, averaged over its seeds", add_help=False)
+    parser.add_argument("-h", "--help", action=ShowManual, nargs=0, help="open the manual page")
     parser.add_argument("--sim_folder", type=Path, help="local_sim_<time> folder to plot (default: the newest)")
     parser.add_argument("--save_to", type=Path, help="where to save (default: visualizations/ in the simulation folder)")
     parser.add_argument("--show_algos", type=algo_list, help="algorithms to show, e.g. new,pdgrl (default: all that were run)")
@@ -300,4 +661,13 @@ if __name__ == "__main__":
                         help="range of rho to show, e.g. 0.1,0.9 (default: all)")
     parser.add_argument("--error_bars", choices=ERROR_BAR_NAMES, default="ci95",
                         help="95%% confidence interval or standard deviation (default: %(default)s)")
+    parser.add_argument("--q_heatmaps", choices=["ON", "OFF"], default="ON",
+                        help="heatmaps of the policy that new and softmax learned (default: %(default)s)")
+    parser.add_argument("--n_heatmaps", choices=["ON", "OFF"], default="ON",
+                        help="heatmaps of the visit counts of new and softmax (default: %(default)s)")
+    parser.add_argument("--compare_lb_tables", choices=["ON", "OFF"], default="ON",
+                        help="tables comparing the length-blind algorithms, new and softmax (default: %(default)s)")
+    parser.add_argument("--num_vis_rhos", type=positive_int, default=10, metavar="NUM",
+                        help="how many of the simulated rho values get heatmaps and tables (default: %(default)s)")
+    parser.add_argument("--yes", action="store_true", help="answer yes to every question")
     main(parser.parse_args())
