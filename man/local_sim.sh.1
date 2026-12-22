@@ -22,7 +22,7 @@ Stores the data in a new directory named local_sim_<time>, and subdirectories co
 .PP
 Each directory contains a checkpoint.npz while the simulation runs, which stores data as the simulation goes along, so your data is not lost on failure. It is deleted once the simulation completes.
 .PP
-Also contains the full data, stored upon simulation completion in packets_vs_rho.csv.
+Also contains the full data, stored upon simulation completion in packets_vs_rho.csv (total packets) and queue_packets_vs_rho.csv (packets in each queue).
 .PP
 The simulation parameters are stored in simulation_params.txt for that particular simulation.
 .PP

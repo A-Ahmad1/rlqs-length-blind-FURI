@@ -185,6 +185,7 @@ It saves these files in `local_sim_<time>/visualizations/`, replacing the ones f
 | `backlog.png` | Average total packets vs. ρ |
 | `backlog_log.png` | The same, on a log scale |
 | `backlog_detailed.png`, `backlog_log_detailed.png` | The same two plots, with lines at 8/9 of capacity and at full capacity, and shading where the proposed algorithm is unstable. Only for 2 queues with links that vary |
+| `queue_backlog.png`, `queue_backlog_log.png` | The average packets in each queue vs. ρ, with one panel per algorithm. Skipped for runs that don't have `queue_packets_vs_rho.csv` |
 | `difference_from_pdgrl.png` | How far each algorithm is from PDGRL, in % |
 | `table.csv` | The averages and error bars at every ρ |
 
@@ -235,6 +236,7 @@ Each run creates its own folder in the working directory, `NEW_simulation_<time>
 |---|---|
 | `simulation_params.txt` | Every parameter used for the run |
 | `packets_vs_rho.csv` | The average total packets at each ρ. Written when the run finishes |
+| `queue_packets_vs_rho.csv` | The average packets in each queue at each ρ. Written when the run finishes |
 | `checkpoint.npz` | Only while the run is going, or if it stopped early: every result so far, with `finished` marking the ρ values that are done. Deleted once the csv files are written |
 
 ## Acknowledgments

@@ -16,6 +16,8 @@ STYLE = {
     "softmax": dict(label="Proposed (softmax)", color="#12855a", linewidth=1.8, linestyle="-."),
     "coin": dict(label="Coin flip", color="#8c2d6b", linewidth=1.8, linestyle=":"),
 }
+# One color per queue, the same in every panel: the Okabe-Ito colorblind-safe palette, without black and yellow
+QUEUE_COLORS = ["#0072b2", "#d55e00", "#009e73", "#cc79a7", "#e69f00", "#56b4e9"]
 ERROR_BAR_NAMES = {"ci95": "95% confidence interval", "sd": "± 1 standard deviation"}
 
 
@@ -29,12 +31,13 @@ def read_parameters(run_folder):
     return dict(line.split(" = ", 1) for line in text.splitlines() if " = " in line)
 
 
-# Returns {algorithm: backlog}, with one row per seed and one column per rho, the rho values,
-# and the parameters. Every run must have the same parameters, so different settings are never averaged
+# Returns {algorithm: backlog}, with one row per seed and one column per rho, the same for each
+# queue's backlog (with a third axis for the queue), the rho values, and the parameters.
+# Every run must have the same parameters, so different settings are never averaged
 def load_runs(sim_folder):
-    runs, rho, parameters = {}, None, None
+    runs, queue_runs, rho, parameters = {}, {}, None, None
     for algo in STYLE:
-        backlog, seeds = [], set()
+        backlog, queue_backlog, seeds = [], [], set()
         for run_folder in sorted(sim_folder.glob(f"{algo.upper()}_simulation_*")):
             result = run_folder / "packets_vs_rho.csv" # only written when the run finishes
             if not result.exists():
@@ -54,12 +57,14 @@ def load_runs(sim_folder):
             data = pd.read_csv(result)
             rho = data["rho"].to_numpy()
             backlog.append(data["avg_total_packets"].to_numpy())
+            queue_backlog.append(pd.read_csv(run_folder / "queue_packets_vs_rho.csv").drop(columns="rho").to_numpy())
         if backlog:
             runs[algo] = np.array(backlog)
+            queue_runs[algo] = np.array(queue_backlog)
 
     if not runs:
         raise SystemExit(f"No finished runs in {sim_folder}")
-    return runs, rho, parameters
+    return runs, queue_runs, rho, parameters
 
 
 # Mean and error bar at each rho. A single seed has no error bars
@@ -77,11 +82,15 @@ def summarize(backlog, error_bars):
 ##########################################################################
 # Plots
 
+# A list of numbers in simulation_params.txt, like "[0.5 0.5]"
+def read_list(parameters, name):
+    return np.array(parameters[name].strip(" []").split(), dtype=float)
+
+
 # Largest rho at which the better of the two priority orders is stable. The first queue needs its load
 # to be below its uptime, and the second queue only gets the time slots the first one leaves free
 def priority_limit(parameters):
-    uptime, share = (np.array(parameters[name].strip(" []").split(), dtype=float)
-                     for name in ("PROB_LINKED", "RHO_EACH"))
+    uptime, share = read_list(parameters, "PROB_LINKED"), read_list(parameters, "RHO_EACH")
     share = share / share.sum()
     return max(min(uptime[first] / share[first], uptime[second] / (share[second] + uptime[second] * share[first]))
                for first, second in ((0, 1), (1, 0)))
@@ -107,15 +116,23 @@ def mark_capacity(ax, rho, algos, parameters):
                    label="Proposed (fixed order) is unstable:\nvalues depend on run length")
 
 
-def finish_plot(fig, ax, title, ylabel, parameters, file):
+def with_params_names(title, parameters):
     if "system_params" in parameters: # older runs don't have the names of the yaml files
         title += f"\nSystem: {parameters['system_params']}, learning: {parameters['learning_params']}"
-    ax.set_title(title, loc="left", fontsize=11)
+    return title
+
+
+def style_axes(ax, ylabel):
     ax.set_xlabel("Utilization ρ")
     ax.set_ylabel(ylabel)
     ax.grid(color="#e6e6e6", linewidth=0.8)
     ax.set_axisbelow(True)
     ax.spines[["top", "right"]].set_visible(False)
+
+
+def finish_plot(fig, ax, title, ylabel, parameters, file):
+    ax.set_title(with_params_names(title, parameters), loc="left", fontsize=11)
+    style_axes(ax, ylabel)
     ax.legend(frameon=False, loc="best", handlelength=4)
     fig.savefig(file, dpi=200)
     plt.close(fig)
@@ -136,6 +153,37 @@ def plot_backlog(runs, rho, parameters, error_bars, yscale, file, detailed=False
         ax.set_ylim(bottom=0)
     finish_plot(fig, ax, f"Average total packets vs. ρ (error bars: {ERROR_BAR_NAMES[error_bars]})",
                 "Average total packets" + (" (log scale)" if yscale == "log" else ""), parameters, file)
+
+
+# Each queue's average backlog vs. rho, with one panel per algorithm
+def plot_queue_backlog(queue_runs, rho, parameters, error_bars, yscale, file):
+    load = read_list(parameters, "RHO_EACH")
+    load = 100 * load / load.sum()
+    prob_success = read_list(parameters, "PREDETERMINED_PROB_SUCCESS_RET")
+    uptime = read_list(parameters, "PROB_LINKED")
+
+    fig, axes = plt.subplots(1, len(queue_runs), figsize=(1 + 3.6 * len(queue_runs), 4.6), sharey=True,
+                             squeeze=False, layout="constrained")
+    for ax, (algo, backlog) in zip(axes[0], queue_runs.items()):
+        for queue in range(backlog.shape[2]):
+            mean, error = summarize(backlog[:, :, queue], error_bars)
+            ax.errorbar(rho, mean, yerr=error, color=QUEUE_COLORS[queue % len(QUEUE_COLORS)], linewidth=1.8,
+                        elinewidth=1, capsize=2, label=f"Queue {queue + 1} (load {load[queue]:.0f}%, "
+                        f"p = {prob_success[queue]:g}, uptime {uptime[queue]:g})")
+        ax.set_title(f"{STYLE[algo]['label']}, {len(backlog)} seeds", loc="left", fontsize=10)
+        ax.set_yscale(yscale)
+        style_axes(ax, "Average packets in the queue" + (" (log scale)" if yscale == "log" else ""))
+        ax.label_outer() # the y-axis label only on the first panel
+    if yscale == "linear":
+        axes[0, 0].set_ylim(bottom=0)
+
+    # The queues are the same in every panel, so one legend below them is enough
+    fig.legend(*axes[0, 0].get_legend_handles_labels(), loc="outside lower center", frameon=False,
+               ncol=min(backlog.shape[2], 3))
+    fig.suptitle(with_params_names(f"Average packets in each queue vs. ρ (error bars: {ERROR_BAR_NAMES[error_bars]})",
+                                   parameters), x=0.01, ha="left", fontsize=11)
+    fig.savefig(file, dpi=200)
+    plt.close(fig)
 
 
 # How far each algorithm is from the baseline, in %. 0% means the same average backlog
@@ -202,7 +250,7 @@ def newest_sim_folder():
 def main(args):
     sim_folder = args.sim_folder or newest_sim_folder()
     print("Using", sim_folder)
-    runs, rho, parameters = load_runs(sim_folder)
+    runs, queue_runs, rho, parameters = load_runs(sim_folder)
     STYLE["pdgrl"]["label"] = f"PDGRL (U = {parameters['BUFFER_SIZE_U']})"
 
     # The tiny margin keeps the start and end themselves despite rounding
@@ -212,12 +260,14 @@ def main(args):
         raise SystemExit(f"No data between {start} and {end}. This simulation has rho from {rho[0]:.3f} to {rho[-1]:.3f}")
     rho = rho[keep]
     runs = {algo: backlog[:, keep] for algo, backlog in runs.items()}
+    queue_runs = {algo: backlog[:, keep] for algo, backlog in queue_runs.items()}
 
     shown = args.show_algos or list(runs)
     missing = [algo for algo in shown if algo not in runs]
     if missing:
         raise SystemExit(f"No finished runs of {','.join(missing)} in {sim_folder}. It has {','.join(runs)}")
     shown_runs = {algo: backlog for algo, backlog in runs.items() if algo in shown}
+    shown_queue_runs = {algo: backlog for algo, backlog in queue_runs.items() if algo in shown}
 
     save_to = args.save_to or sim_folder / "visualizations"
     save_to.mkdir(parents=True, exist_ok=True)
@@ -226,6 +276,8 @@ def main(args):
     if has_capacity_marks(parameters):
         plot_backlog(shown_runs, rho, parameters, args.error_bars, "linear", save_to / "backlog_detailed.png", detailed=True)
         plot_backlog(shown_runs, rho, parameters, args.error_bars, "log", save_to / "backlog_log_detailed.png", detailed=True)
+    plot_queue_backlog(shown_queue_runs, rho, parameters, args.error_bars, "linear", save_to / "queue_backlog.png")
+    plot_queue_backlog(shown_queue_runs, rho, parameters, args.error_bars, "log", save_to / "queue_backlog_log.png")
     save_table(shown_runs, rho, args.error_bars, save_to / "table.csv")
 
     compared = {algo: backlog for algo, backlog in shown_runs.items() if algo != args.compare_to}

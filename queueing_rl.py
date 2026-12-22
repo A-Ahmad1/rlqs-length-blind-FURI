@@ -296,6 +296,8 @@ def simulate(algo, lmbda, prob_success, prob_linked, seed):
     L = np.zeros(N_queue, dtype=np.int64)
     on = np.full(N_queue, queue_is_initially_on)
 
+    final_queue_totals = np.zeros(N_queue, dtype=np.int64) # each queue's backlog, added up over the final episode
+
     first_episode = num_episodes - 1 if algo == CMU or algo == COIN else 0
     for episode_number in range(first_episode, num_episodes):
         is_final = (episode_number == num_episodes - 1)
@@ -344,6 +346,8 @@ def simulate(algo, lmbda, prob_success, prob_linked, seed):
             total_packets = L.sum()
             if is_final:
                 final_total += total_packets # only the average is needed, so don't store every time slot
+                for i in range(N_queue):
+                    final_queue_totals[i] += L[i]
             else:
                 r_k[k] = total_packets
                 first_visit_k[k] = state if (is_first_visit and served) else -1
@@ -352,7 +356,7 @@ def simulate(algo, lmbda, prob_success, prob_linked, seed):
                     softmax_action_k[k] = action
 
         if is_final:
-            return final_total / KMAX
+            return final_total / KMAX, final_queue_totals / KMAX
 
         ####################################
         # Step 4 & 5
@@ -378,7 +382,7 @@ def simulate(algo, lmbda, prob_success, prob_linked, seed):
         # The policy update happens in step 3: choose_action() picks the action for a state
         # the first time it is visited in the next episode.
 
-    return np.nan # only reached if num_episodes is 0
+    return np.nan, np.full(N_queue, np.nan) # only reached if num_episodes is 0
 
 #########################################################################
 #
@@ -400,33 +404,33 @@ def compute_rho_seed(numba_seed, i):
 
 def worker_new(i, rho, numba_seed):
     lambda_current, prob_success_current = compute_lambda_prob_success(rho)
-    y = simulate(NEW, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
+    avg_total_packets, avg_queue_packets = simulate(NEW, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
 
-    return i, {"avg_total_packets": y}
+    return i, {"avg_total_packets": avg_total_packets, "avg_queue_packets": avg_queue_packets}
 
 def worker_pdgrl(i, rho, numba_seed):
     lambda_current, prob_success_current = compute_lambda_prob_success(rho)
-    y = simulate(PDGRL, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
+    avg_total_packets, avg_queue_packets = simulate(PDGRL, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
 
-    return i, {"avg_total_packets": y}
+    return i, {"avg_total_packets": avg_total_packets, "avg_queue_packets": avg_queue_packets}
 
 def worker_cmu(i, rho, numba_seed):
     lambda_current, prob_success_current = compute_lambda_prob_success(rho)
-    y = simulate(CMU, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
+    avg_total_packets, avg_queue_packets = simulate(CMU, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
 
-    return i, {"avg_total_packets": y}
+    return i, {"avg_total_packets": avg_total_packets, "avg_queue_packets": avg_queue_packets}
 
 def worker_softmax(i, rho, numba_seed):
     lambda_current, prob_success_current = compute_lambda_prob_success(rho)
-    y = simulate(SOFTMAX, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
+    avg_total_packets, avg_queue_packets = simulate(SOFTMAX, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
 
-    return i, {"avg_total_packets": y}
+    return i, {"avg_total_packets": avg_total_packets, "avg_queue_packets": avg_queue_packets}
 
 def worker_coin(i, rho, numba_seed):
     lambda_current, prob_success_current = compute_lambda_prob_success(rho)
-    y = simulate(COIN, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
+    avg_total_packets, avg_queue_packets = simulate(COIN, lambda_current, prob_success_current, PROB_LINKED, compute_rho_seed(numba_seed, i))
 
-    return i, {"avg_total_packets": y}
+    return i, {"avg_total_packets": avg_total_packets, "avg_queue_packets": avg_queue_packets}
 
 ##########################################################################
 # Run the chosen algorithm
@@ -444,6 +448,7 @@ ALGORITHMS = {
 # Each result goes in its own csv file, with one row per rho
 CSV_FILES = {
     "avg_total_packets": "packets_vs_rho.csv",
+    "avg_queue_packets": "queue_packets_vs_rho.csv",
 }
 
 # A result with several numbers per rho gets one column each: name_1, name_2, ...
